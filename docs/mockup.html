@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会话控制：示例稿（数据都是编的）</title>
+<style>
+:root{
+  --win:#eef0f3; --panel:#ffffff; --sunk:#f6f7f9; --ink:#1c2026; --soft:#636c79; --faint:#98a0ab;
+  --line:#dfe3e8; --line2:#eceff2; --blue:#2459c9; --blue-bg:#e8effc; --amber:#b86a00; --amber-bg:#fdf1dc;
+  --green:#23804f; --red:#b93a2c; --inv:#1c2026; --inv-ink:#ffffff;
+  --teal:#2c8c7c; --plum:#8a4f9e; --olive:#7b8a2e;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+:root[data-theme=dark]{
+  --win:#17181b; --panel:#222427; --sunk:#1b1d20; --ink:#e8eaed; --soft:#a0a7b1; --faint:#767d87;
+  --line:#383b40; --line2:#2c2f33; --blue:#8fb2ff; --blue-bg:#263453; --amber:#f0b055; --amber-bg:#3d3018;
+  --green:#6fca98; --red:#ff8a7b; --inv:#e8eaed; --inv-ink:#17181b;
+  --teal:#58b9a8; --plum:#bf8dd0; --olive:#aebd62;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  --win:#17181b; --panel:#222427; --sunk:#1b1d20; --ink:#e8eaed; --soft:#a0a7b1; --faint:#767d87;
+  --line:#383b40; --line2:#2c2f33; --blue:#8fb2ff; --blue-bg:#263453; --amber:#f0b055; --amber-bg:#3d3018;
+  --green:#6fca98; --red:#ff8a7b; --inv:#e8eaed; --inv-ink:#17181b;
+  --teal:#58b9a8; --plum:#bf8dd0; --olive:#aebd62;
+}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--win);color:var(--ink);font:13px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+#root{height:100%;display:flex;flex-direction:column}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2,h3,p{margin:0}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-radius:4px}
+.num{font-variant-numeric:tabular-nums}
+
+/* The strip that belongs to this sample page, not to the tool */
+.ribbon{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:6px 12px;background:repeating-linear-gradient(135deg,var(--amber-bg) 0 10px,transparent 10px 20px),var(--panel);border-bottom:1px solid var(--line);font-size:12px}
+.ribbon strong{color:var(--amber);font-weight:650}
+.ribbon .sp{flex:1}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;background:var(--panel);overflow:hidden}
+.seg button{border:0;background:none;padding:3px 10px;color:var(--soft)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
+
+/* A plain stand-in for the chat app */
+.app{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(360px,440px)}
+.app.full{grid-template-columns:minmax(0,1fr)}
+.appside{display:none;border-right:1px solid var(--line);padding:12px 10px;overflow:auto}
+.appside h2{font-size:11.5px;color:var(--faint);font-weight:500;margin:0 6px 8px}
+.appside button{display:block;width:100%;text-align:left;border:0;background:none;padding:5px 8px;border-radius:6px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.appside button:hover{background:var(--line2)}
+.appside button.on{background:var(--line2);color:var(--ink)}
+.talk{display:flex;flex-direction:column;min-width:0;min-height:0}
+.talk .lines{flex:1;overflow:hidden;padding:22px 26px;display:flex;flex-direction:column;gap:14px}
+.talk .lines i{display:block;height:10px;border-radius:5px;background:var(--line)}
+.talk .lines .me{align-self:flex-end;background:var(--line2);border-radius:10px;padding:10px 12px;width:52%;display:flex;flex-direction:column;gap:7px}
+.talk .cap{color:var(--faint);font-size:12px;text-align:center}
+.band{margin:0 18px;display:flex;align-items:center;gap:8px;padding:5px 10px;border:1px solid var(--line);border-bottom:0;border-radius:9px 9px 0 0;background:var(--panel);font-size:12px;color:var(--soft);min-width:0}
+.band b{color:var(--ink);font-weight:600}
+.band span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.box{margin:0 18px 16px;border:1px solid var(--line);border-radius:0 0 11px 11px;background:var(--panel);padding:11px 12px;color:var(--faint)}
+.box code{font:13px var(--mono);color:var(--ink);display:block}
+.box small{font-size:11.5px;color:var(--amber)}
+.app.full .appside,.app.full .talk{display:none}
+@media (min-width:1000px){.app:not(.full){grid-template-columns:190px minmax(0,1fr) 440px}.app:not(.full) .appside{display:block}}
+@media (max-width:620px){.app:not(.full){grid-template-columns:minmax(0,1fr)}.app:not(.full) .talk{display:none}}
+
+/* The tool itself */
+.pane{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-width:0;min-height:0}
+.app.full .pane{border-left:0}
+.ptop{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.ptop h1{font-size:13px;font-weight:650;flex:1}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:3px 10px;white-space:nowrap}
+.btn:hover{border-color:var(--faint)}
+.btn.pri{background:var(--blue);border-color:var(--blue);color:var(--panel);font-weight:600}
+.btn.stop{color:var(--red)}
+.btn.pri.stop{background:var(--red);border-color:var(--red);color:var(--panel)}
+.btn.quiet{border-color:transparent;color:var(--blue);padding-left:4px;padding-right:4px}
+.btn.quiet.stop{color:var(--red)}
+.btn[disabled]{opacity:.5;cursor:default}
+.pbody{flex:1;min-height:0;display:flex;flex-direction:column}
+.picker{border-bottom:1px solid var(--line);background:var(--sunk);overflow:auto;padding:8px;max-height:44vh}
+.picker[hidden]{display:none}
+.proj{display:flex;align-items:center;gap:8px;padding:7px 6px 3px}
+.proj .pn{font-weight:650}
+.proj small{color:var(--soft);font-size:11.5px;display:block;line-height:1.35}
+.chip{flex:none;width:22px;height:22px;border-radius:6px;color:#fff;font-size:12px;font-weight:650;display:grid;place-items:center;background:var(--soft)}
+:root[data-theme=dark] .chip{color:#17181b}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .chip{color:#17181b}}
+.chip.teal{background:var(--teal)}.chip.plum{background:var(--plum)}.chip.olive{background:var(--olive)}
+.chip.big{width:36px;height:36px;border-radius:9px;font-size:17px}
+.chatrow{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:none;border-radius:6px;padding:5px 8px 5px 36px}
+.chatrow:hover{background:var(--line2)}
+.chatrow[aria-current=true]{background:var(--blue-bg)}
+.chatrow .ct{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chatrow small{color:var(--soft);font-size:11.5px;white-space:nowrap}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--faint)}
+.dot.working,.dot.run{background:var(--green);border-color:var(--green)}
+.dot.stopped,.dot.done,.dot.halted{border-style:dotted}
+.main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+@media (min-width:860px){
+  .app.full .pbody{flex-direction:row}
+  .app.full .picker{display:block !important;width:270px;flex:none;border-bottom:0;border-right:1px solid var(--line);max-height:none;padding:12px 10px}
+  .app.full .scroll>*{max-width:820px}
+  .app.full .onlynarrow{display:none}
+}
+
+/* Which project, which chat: always on top */
+.target{display:flex;align-items:center;gap:11px;padding:11px 14px;border-bottom:1px solid var(--line)}
+.target .who{flex:1;min-width:0}
+.target .pj{color:var(--soft);font-size:12px}
+.target .ch{font-size:16px;font-weight:650;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.target .st{color:var(--soft);font-size:12px;white-space:nowrap;display:flex;align-items:center;gap:6px;justify-content:flex-end}
+.tag{display:inline-block;font-size:11.5px;font-weight:600;border-radius:5px;padding:1px 7px;border:1px solid var(--line);white-space:nowrap}
+.tag.here{background:var(--ink);border-color:var(--ink);color:var(--panel)}
+.target.other{background:var(--inv);color:var(--inv-ink);border-bottom-color:var(--inv)}
+.target.other .pj,.target.other .st{color:var(--inv-ink);opacity:.75}
+.target.other .tag{border-color:var(--inv-ink);background:var(--inv-ink);color:var(--inv)}
+.target.other .btn{background:transparent;color:var(--inv-ink);border-color:var(--inv-ink)}
+.otherline{padding:6px 14px;background:var(--amber-bg);color:var(--amber);font-size:12px;border-bottom:1px solid var(--line)}
+.tabs{display:flex;gap:18px;padding:0 14px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:none;padding:8px 0 7px;color:var(--soft);border-bottom:2px solid transparent;font-weight:600}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
+.scroll{flex:1;min-height:0;overflow:auto;padding:4px 14px 24px}
+
+.sec{padding-top:16px}
+.sec>h3{font-size:12px;color:var(--soft);font-weight:600;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px}
+.sec>h3 span{font-weight:400;color:var(--faint)}
+.rows{border-top:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line2);flex-wrap:wrap}
+.row .k{width:92px;flex:none;color:var(--soft)}
+.row .v{flex:1;min-width:120px}
+.row .acts{display:flex;gap:6px;flex-wrap:wrap}
+.meter{height:5px;border-radius:3px;background:var(--line2);overflow:hidden;margin-top:4px;max-width:260px}
+.meter i{display:block;height:100%;background:var(--ink)}
+.hint{color:var(--soft);font-size:12px}
+.hold{font-size:11.5px;color:var(--soft)}
+.hold b{font-weight:600;color:var(--ink)}
+.hold .ask{color:var(--amber)}
+
+/* Team rows */
+.mem{border-bottom:1px solid var(--line2)}
+.mrow{display:flex;align-items:center;gap:8px}
+.mx{flex:1;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 9px;align-items:center;text-align:left;border:0;background:none;padding:8px 2px}
+.mx:hover{background:var(--sunk)}
+.mem .rn{font-weight:600}
+.mem .rn em{font-style:normal;font-weight:400;color:var(--soft);margin-left:6px}
+.mem .md{color:var(--soft);font-size:12px;text-align:right;white-space:nowrap}
+.mem .sub{grid-column:2/4;color:var(--soft);font-size:12px;display:flex;gap:10px;flex-wrap:wrap}
+.mem .open{padding:2px 0 10px 19px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.norole{color:var(--amber)}
+
+/* Where a value comes from */
+.src{display:inline-block;width:8px;height:8px;flex:none;margin-right:5px;vertical-align:1px;border-radius:50%}
+.src.default{border:1.5px solid var(--faint)}
+.src.project{background:var(--ink)}
+.src.chat{background:var(--amber);border-radius:1px;transform:rotate(45deg)}
+.from{font-size:11.5px;color:var(--soft);white-space:nowrap}
+.from.chat{color:var(--amber);font-weight:600}
+.from.changed::after{content:" *";color:var(--blue);font-weight:700}
+.legend{display:flex;gap:6px 14px;flex-wrap:wrap;padding:8px 0 0}
+.scope{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:12px}
+.scope .seg button{padding:4px 12px}
+.way{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--line2);align-items:start}
+.way h4{margin:0;font-size:13px;font-weight:600}
+.way p{grid-column:2/4;color:var(--soft);font-size:12.5px}
+.sw{width:34px;height:20px;border-radius:10px;border:0;background:var(--line);position:relative;padding:0;margin-top:1px}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:var(--panel);box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.sw[aria-checked=true]{background:var(--green)}
+.sw[aria-checked=true]::after{left:16px}
+.role{padding:9px 0;border-bottom:1px solid var(--line2)}
+.role h4{margin:0 0 3px;font-size:13px;font-weight:600}
+.role h4 code{font:12px var(--mono);color:var(--soft);font-weight:400;margin-left:6px}
+.fields,.addrole{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.addrole{align-items:end;padding:8px 0}
+.fld.wide{grid-column:span 2}
+.tin{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:4px 8px;margin:2px 0}
+.rh{display:flex;gap:4px 8px;align-items:baseline;flex-wrap:wrap}
+.rh h4{flex:1;min-width:120px}
+.role p.rd{margin:0 0 6px}
+.cmd{display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line2);flex-wrap:wrap}
+.cmd code{font:12px var(--mono);width:92px;flex:none}
+.cmd span{flex:1;min-width:140px;color:var(--soft);font-size:12.5px}
+.undoline{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:7px 10px;border-radius:8px;background:var(--blue-bg)}
+.undoline span{flex:1;min-width:140px}
+.fld label{display:block;font-size:11.5px;color:var(--soft)}
+.fld select,.lim select{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:3px 4px;margin:2px 0}
+.lim{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:2px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line2)}
+.lim .from{grid-column:2}
+.note{border-left:3px solid var(--amber);background:var(--sunk);padding:8px 10px;margin-top:6px;font-size:12.5px;white-space:pre-line}
+.noteinput{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 8px;margin-top:8px}
+.also{font-size:11.5px;color:var(--amber)}
+.log div{display:flex;gap:10px;padding:5px 0;border-bottom:1px solid var(--line2);font-size:12.5px}
+.log time{color:var(--faint);flex:none;width:38px}
+.pend{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 14px;border-top:1px solid var(--line);background:var(--blue-bg)}
+.pend span{flex:1;min-width:120px;font-weight:600}
+
+/* What will happen */
+.veil{position:fixed;inset:0;background:rgba(10,12,16,.42);display:grid;place-items:center;padding:16px;z-index:20}
+.sheet{background:var(--panel);border:1px solid var(--line);border-radius:12px;width:min(560px,100%);max-height:92vh;overflow:auto;box-shadow:0 18px 50px rgba(0,0,0,.3)}
+.sheet h2{font-size:15px;padding:14px 16px 0}
+.sheet .tg{margin:10px 16px 0;padding:9px 10px;border-radius:8px;background:var(--sunk);display:flex;gap:10px;align-items:center}
+.sheet .tg.other{background:var(--inv);color:var(--inv-ink)}
+.sheet .tg b{display:block;font-size:14px}
+.sheet .tg small{opacity:.8}
+.sheet .bd{padding:10px 16px 4px}
+.chg{padding:8px 0;border-bottom:1px solid var(--line2)}
+.chg b{font-weight:600}
+.chg .arrow{color:var(--faint);padding:0 4px}
+.sheet ul{margin:8px 0 0;padding-left:18px;color:var(--soft);font-size:12.5px}
+.sheet .ft{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:12px 16px 14px}
+.sheet .ft .btn{padding:5px 14px}
+.sheet textarea,.sheet select{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:6px 8px;margin-top:6px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--inv);color:var(--inv-ink);padding:7px 14px;border-radius:8px;z-index:30;max-width:90vw;display:flex;gap:12px;align-items:center}
+.toast .btn{background:transparent;color:var(--inv-ink);border-color:var(--inv-ink)}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+'use strict';
+/* Sample page. Every project, chat, number and log line here is made up. Nothing is read or changed. */
+const T = {
+zh:{
+ sep:'，', lsep:'、', par:'（{0}）', colon:'：', stop_:'。',
+ sample:'示例稿：下面的项目、会话和数字都是编的，什么也不会被改动。', vpane:'窗格', vfull:'大视图', light:'浅色', dark:'深色', auto:'跟随系统',
+ appside:'聊天应用自己的会话列表', talkcap:'这里是对话。示例里不显示内容。', prompt:'给 Claude 发消息', filled:'面板放进来的命令。你按回车才会发送。', bandteam:'团队 {0} 个在跑', bandplan:'策略：{0}',
+ title:'会话控制', all:'所有会话（{0} 个在运行）', back:'回到窗格', pick:'换一个会话', hidepick:'收起列表',
+ here:'本会话', other:'另一个会话', gohere:'回到本会话',
+ otherline:'你在看另一个会话。在这里可以看它的团队、改它的策略。要停成员、发消息、压缩，请在应用的会话列表里点开它。',
+ stoppedline:'这个会话已停止。可以改它的策略，下次打开时生效。它的团队已经结束。',
+ projline:'你在改整个项目“{0}”的策略。在跑的 {1} 个会话都会变：{2}。', projline0:'你在改整个项目“{0}”的策略。现在没有会话在跑，下次开会话时生效。',
+ working:'运行中', idle:'空闲', stopped:'已停止', run:'在跑', done:'已完成', halted:'已停止',
+ tnow:'现在', tplan:'团队策略',
+ lead:'主会话', model:'模型', effort:'思考强度', ctx:'上下文', ctxv:'{0}k，到 {1} 会嘱咐它清空', ctxv0:'{0}k，没有设上限',
+ chmodel:'换模型…', cheffort:'换强度…', compact:'压缩', clear:'记录后清空',
+ team:'团队（子代理）', teamsum:'{0} 个在跑，同时最多 {1} 个', none:'现在没有成员。', notask:'任务内容不显示（不是本会话）',
+ norole:'没选角色', logged:'已记录', flowrow:'流程“发布前检查”', flowsub:'6 个成员，这里不能单独看。想看或想停，用应用自带的“后台任务”窗格。',
+ msg:'给它发消息…', stop:'停止', swmodel:'换它的模型…', cantdone:'已经结束，不能再改。已做的事不会撤回。', needgo:'要操作这个成员，请先在应用的会话列表里点开这个会话。',
+ kept:'策略有没有被照做', k_starts:'启动了 {0} 次，其中 {1} 次没选角色。', k_enf:'按策略换过模型 {0} 次，拒绝过 {1} 次（超过上限）。', k_rev:'改了 {0} 次文件，其中 {1} 次之后有检查。', remind:'提醒它…', keptnone:'这个项目没有写策略：只计数，不比较。',
+ log:'最近的动作', undo:'撤销', undoline:'上一次策略改动已应用。', undone:'已撤销，改回原样。',
+ more:'命令和已有的设置', cmds:'可以直接用的命令', cmdfill:'放进输入框', setup:'这个项目里已经有的（只看）',
+ c_model:'换主会话的模型，新开的会话也会默认用它', c_compact:'压缩上下文', c_clear:'清空会话（不会先记录）', c_control:'打开这个面板', c_all:'打开大视图，看所有会话', c_plan:'用文字列出本会话生效的策略',
+ su_1:'代理文件 1 个：reviewer。同名角色用这个文件，策略只换它的模型。', su_2:'流程脚本 1 个：发布前检查。', su_3:'权限模式：每次先问你（在应用里改）。', su_4:'已装插件 3 个。',
+ scopeq:'这份策略管谁', sproj:'整个项目', schat:'只本会话', schat_o:'只那个会话',
+ schathint:'只写“{0}”的例外。没写的跟随项目，项目也没写的就是 Claude Code 的默认。',
+ ldefault:'默认', lproject:'项目', lchat:'仅此会话', lchat_o:'仅那个会话', legend:'每个值都标明来自哪里：',
+ ways:'一起干活的方式', waysnone:'全部关着，就是 Claude 自己决定（默认）',
+ w_review:'先做后查', w_review_d:'改了文件后，换一个模型来检查，通过了才说“完成”。', w_review_h:'<b>强制</b>：两个角色各用什么模型、能做什么。<span class="ask">嘱咐</span>：先做再查的顺序。',
+ w_search:'并行查找', w_search_d:'要翻很多文件时，同时派几个便宜的帮手去找，主会话只看结论。', w_search_h:'<b>强制</b>：模型、只读、同时几个。<span class="ask">嘱咐</span>：什么时候该分头找。',
+ w_debate:'双模型讨论', w_debate_d:'遇到设计上的决定，让两个不同的模型在同一个文件里讨论，给出一个答案。', w_debate_h:'<b>强制</b>：两个模型各是谁。<span class="ask">嘱咐</span>：什么时候讨论、讨论几轮。',
+ roles:'角色', roleshint:'这个项目自己的角色。留空的格子跟随上一层',
+ r_builder:'施工', r_reviewer:'检查', r_finder:'查找', r_thinkA:'讨论甲', r_thinkB:'讨论乙', r_tester:'测试', r_designer:'设计', r_writer:'文档',
+ rd_builder:'按要求改代码。要动文件时用。', rd_reviewer:'检查别人的改动，自己不改。改完之后用。', rd_finder:'在很多文件里找东西，只带回结论。', rd_thinkA:'就设计问题提出方案，并回应对方。', rd_thinkB:'挑方案的毛病，并提出改法。',
+ rd_tester:'跑测试，报告哪里不过。改完之后用。', rd_designer:'出界面和交互的方案，不写代码。', rd_writer:'写和更新说明文档。',
+ f_model:'模型', f_effort:'思考强度', f_tools:'能做什么', f_ctx:'上下文上限', tall:'可以改文件', trun:'能跑命令', tread:'只读',
+ toolshint:'“只读”不能跑命令，所以也不能跑测试。选“能跑命令”时，“不改文件”只是嘱咐。',
+ redit:'改名字和说明', rdone:'完成', rdel:'删除', rhome:'在项目里定义', rfile:'来自项目自己的代理文件', byfile:'由项目的 {0} 文件决定', rname:'名字', rdesc:'它做什么、什么时候用',
+ addrole:'添加角色', tpl:'从哪开始', tpl0:'自己写', add:'添加', needname:'先写名字。',
+ other_role:'其他成员（没选角色）', other_hint:'大多数启动都不选角色。留空就不动它们。“分叉”出来的成员跟主会话用同一个模型，这里管不到。',
+ limits:'上限',
+ l_atOnce:'同时最多几个', l_depth:'最多几层（成员再派成员）', l_noRole:'没选角色就启动的', l_room:'上下文到多少就记录并清空',
+ nlog:'只记录', nrefuse:'拒绝',
+ d_same:'跟主会话', d_alltools:'全部工具', d_allow:'放行', d_app:'不设', d_cc:'Claude Code 定',
+ optdef:'默认（{0}）', optproj:'跟随项目（{0}）', optcc:'回到默认（{0}）', on:'开', off:'关', nothing:'没有',
+ alsochat:'本会话另设：{0}',
+ note:'写给会话的话', notehint:'这段话会交给会话。它是嘱咐，不是强制：会话可能不照做，照没照做看“现在”页的计数。',
+ noteempty:'（没有额外的话。Claude 按自己的方式组队。）', noteph:'补一句你自己的话（可不填）',
+ n_review:'改了文件后，先让“{0}”看过，再说完成。', n_search:'要读很多文件时，同时启动最多 {0} 个“{1}”，只把结论带回来。',
+ n_search0:'要读很多文件时，同时启动几个“{0}”，只把结论带回来。', n_debate:'遇到设计上的决定，让“{0}”和“{1}”在同一个文件里讨论两轮，再给一个答案。', n_roles:'启动子代理时选这些角色：{0}。不要自己指定模型。',
+ pend:'{0} 项改动还没应用', drop:'放弃', review:'看看会发生什么',
+ s_title:'会发生什么', s_cancel:'取消', s_proj:'改的是整个项目的策略', s_chat:'只改这一个会话',
+ s_apply:'应用到“{0}”', s_affect:'会变的会话：{0}。已停止的会话下次打开时生效。', s_affectnone:'现在没有在跑的会话。下次在这个项目里开会话时生效。',
+ s_file:'写到插件自己的数据文件夹，不进代码仓库。', s_undo:'应用后可以一键撤销。', s_chatonly:'想让整个项目都这样，请切到“整个项目”再改。',
+ x_add:'添加角色', x_addq:'添加角色“{0}”', x_gone:'删掉', x_del:'删除角色', x_wayoff:'“{0}”也会关掉', x_ren:'角色改名', x_desc:'角色“{0}”的说明', x_field:'角色“{0}”的{1}', x_other:'其他成员的模型',
+ wh_way:'下一次请求起（给会话加一条说明，缓存不重来）。新开的会话一开始就有', wh_role:'下次启动这个角色时。正在跑的成员不变', wh_roledef:'它的模型等设置，下一次启动起', wh_use:'会话用不用它', wh_del:'正在跑的成员做完为止。之后用这个名字启动的，算没选角色',
+ wh_other:'下一次没选角色的启动起。会话自己点名别的模型时，以策略为准，并记一笔', wh_lim:'下一次启动起。超出的启动会被拒绝，并把原因告诉会话', wh_norole:'下一次启动起', wh_room:'每轮对话结束时检查，到了就嘱咐会话先记录再清空', wh_note:'下一次请求起（给会话加一条说明）',
+ enforced:'强制', asked:'嘱咐',
+ st_title:'停止这个成员', st_n1:'它会立刻停下。已经做完的改动不会撤回。', st_n2:'主会话会知道它被停了，可能会再派一个。', st_go:'在“{0}”里停止“{1}”',
+ ms_title:'给这个成员发消息', ms_ph:'写一句话', ms_n1:'它在下一步读到这句话。它可以不照做。', ms_n2:'这不能让它跳过权限确认。', ms_go:'发给“{0}”里的“{1}”',
+ mo_title:'换这个成员的模型', mo_n1:'从它的下一步起生效。', mo_n2:'它的缓存要重来一次，会多花一次读入的钱。', mo_n3:'只改这一个成员。想以后都这样，请改策略。', mo_go:'在“{0}”里给“{1}”换模型',
+ mm_title:'换主会话的模型', me_title:'换主会话的思考强度', mm_n1:'面板不会换。按 ⌘⇧I 打开应用的模型菜单，在那里换。', mm_n2:'新开的会话可能也会用它。', me_n1:'面板不会换。按 ⌘⇧E 打开应用的思考强度菜单，在那里换。', mm_n3:'只想让帮手用别的模型？到“团队策略”里改，不用动主会话。', ok:'知道了',
+ cp_title:'压缩上下文', cp_n1:'把前面的对话缩成一段摘要。会话正忙时，等这一轮结束再做。', cp_n2:'细节会丢。想保住细节，请用“记录后清空”。', cp_go:'压缩“{0}”',
+ cl_title:'记录后清空', cl_n1:'先让会话把进度写进交接文件，再清空。', cl_n2:'清空会停掉它后台在跑的东西。有成员在跑时，会先等它们结束。', cl_go:'让“{0}”记录后清空',
+ rm_title:'提醒会话按策略做', rm_n1:'给会话加一句话：“上一处改动还没检查，请先让‘检查（reviewer）’看过。”', rm_n2:'这是嘱咐。它可能不照做。', rm_go:'提醒“{0}”',
+ dn_plan:'已应用。', dn_stop:'已停止“{0}”。', dn_msg:'已发给“{0}”。', dn_model:'“{0}”从下一步起用 {1}。', dn_fill:'命令已放进输入框。你按回车才会发送。', dn_cp:'这一轮结束后压缩。', dn_cl:'已让它记录，写完就清空。', dn_rm:'已提醒。', dn_drop:'没应用的改动已放弃。', dn_goto:'示例：你在应用里点开了“{0}”，面板现在管它。',
+ lg_plan:'策略改了 {0} 项（{1}）', lg_undo:'撤销了上一次策略改动', lg_stop:'你停止了“{0}”', lg_msg:'你给“{0}”发了一句话', lg_model:'“{0}”改用 {1}，从下一步起', lg_fill:'{0} 已放进输入框，等你发送', lg_cp:'你要求压缩上下文', lg_cl:'你让它记录后清空', lg_rm:'你提醒它先检查',
+ now:'刚刚',
+ lg1:'第 5 个同时启动被拒绝（上限 4）。', lg2:'“施工”启动：会话要 Sonnet 5.6，按策略给了 Opus 5.6（仅此会话）。', lg3:'有一次启动没选角色，已记录。', lg4:'“讨论甲”和“讨论乙”开始第 1 轮。', lg5:'流程“发布前检查”启动。只能看。',
+},
+en:{
+ sep:', ', lsep:', ', par:' ({0})', colon:': ', stop_:'.',
+ sample:'Sample page: every project, chat and number below is made up. Nothing is changed.', vpane:'Pane', vfull:'Large view', light:'Light', dark:'Dark', auto:'System',
+ appside:'The chat app\'s own list', talkcap:'The conversation is here. This sample shows no text.', prompt:'Message Claude', filled:'Put here by the panel. It is sent only when you press Return.', bandteam:'team: {0} running', bandplan:'strategy: {0}',
+ title:'Session control', all:'All chats ({0} running)', back:'Back to pane', pick:'Pick another chat', hidepick:'Hide the list',
+ here:'This chat', other:'Another chat', gohere:'Back to this chat',
+ otherline:'You are looking at another chat. Here you can see its team and change its strategy. To stop a member, message it or compact, open that chat from the app\'s chat list.',
+ stoppedline:'This chat is stopped. You can change its strategy; it applies when the chat is next opened. Its team has ended.',
+ projline:'You are changing the strategy of the whole project "{0}". All {1} running chats change: {2}.', projline0:'You are changing the strategy of the whole project "{0}". No chat is running; it applies to the next one.',
+ working:'Working', idle:'Idle', stopped:'Stopped', run:'running', done:'finished', halted:'stopped',
+ tnow:'Now', tplan:'Team strategy',
+ lead:'Main chat', model:'Model', effort:'Effort', ctx:'Context', ctxv:'{0}k; asked to clear at {1}', ctxv0:'{0}k; no limit set',
+ chmodel:'Change model…', cheffort:'Change effort…', compact:'Compact', clear:'Record, then clear',
+ team:'Team (sub-agents)', teamsum:'{0} running, at most {1} at once', none:'No members now.', notask:'Task text is not shown (not this chat)',
+ norole:'No role', logged:'logged', flowrow:'Workflow "pre-release check"', flowsub:'6 members, not shown one by one here. To look inside or stop it, use the app\'s own Background tasks pane.',
+ msg:'Message it…', stop:'Stop', swmodel:'Change its model…', cantdone:'It has ended and cannot be changed. What it did stays.', needgo:'To act on this member, first open that chat from the app\'s chat list.',
+ kept:'Was the strategy followed?', k_starts:'Starts: {0}; with no role: {1}.', k_enf:'Models changed by the strategy: {0}. Starts refused over the limit: {1}.', k_rev:'File changes: {0}; reviewed afterwards: {1}.', remind:'Remind it…', keptnone:'This project has no strategy: counts only, nothing to compare.',
+ log:'Recent actions', undo:'Undo', undoline:'The last strategy change was applied.', undone:'Undone. Back as it was.',
+ more:'Commands and what is already set up', cmds:'Commands you can use', cmdfill:'Put in prompt box', setup:'Already in this project (show only)',
+ c_model:'Change the main chat\'s model; new chats will start with it too', c_compact:'Compact the context', c_clear:'Clear the chat (does not record first)', c_control:'Open this panel', c_all:'Open the large view of all chats', c_plan:'List this chat\'s strategy as text',
+ su_1:'1 agent file: reviewer. A role of the same name uses this file; the strategy changes only its model.', su_2:'1 workflow script: pre-release check.', su_3:'Permission mode: asks you each time (change it in the app).', su_4:'3 plugins installed.',
+ scopeq:'Who this strategy is for', sproj:'Whole project', schat:'Only this chat', schat_o:'Only that chat',
+ schathint:'Exceptions for "{0}" only. What you leave empty follows the project; what the project leaves empty is Claude Code\'s default.',
+ ldefault:'Default', lproject:'Project', lchat:'This chat only', lchat_o:'That chat only', legend:'Every value says where it comes from:',
+ ways:'Ways of working together', waysnone:'all off means Claude decides (the default)',
+ w_review:'Build then review', w_review_d:'After files change, a different model checks the work before the chat says "done".', w_review_h:'<b>Enforced</b>: each role\'s model and what it may do. <span class="ask">Asked</span>: the order.',
+ w_search:'Search in parallel', w_search_d:'When many files must be read, several cheap helpers look at once. The main chat reads only what they found.', w_search_h:'<b>Enforced</b>: model, read-only, how many at once. <span class="ask">Asked</span>: when to split up.',
+ w_debate:'Two models discuss', w_debate_d:'For a design decision, two different models discuss in one shared file and give one answer.', w_debate_h:'<b>Enforced</b>: which two models. <span class="ask">Asked</span>: when to discuss, and for how many rounds.',
+ roles:'Roles', roleshint:'this project\'s own roles. An empty field follows the layer above',
+ r_builder:'Builder', r_reviewer:'Reviewer', r_finder:'Finder', r_thinkA:'Thinker A', r_thinkB:'Thinker B', r_tester:'Tester', r_designer:'Designer', r_writer:'Writer',
+ rd_builder:'Changes code as asked. Use when files must change.', rd_reviewer:'Checks someone else\'s change and edits nothing. Use after a change.', rd_finder:'Looks through many files and brings back only findings.', rd_thinkA:'Proposes an answer to a design question and replies to the other.', rd_thinkB:'Finds what is wrong with a proposal and offers a fix.',
+ rd_tester:'Runs the tests and reports what fails. Use after a change.', rd_designer:'Proposes screens and flows. Writes no code.', rd_writer:'Writes and updates the docs.',
+ f_model:'Model', f_effort:'Effort', f_tools:'May do', f_ctx:'Context limit', tall:'Change files', trun:'Run commands', tread:'Read only',
+ toolshint:'"Read only" cannot run commands, so it cannot run tests. With "Run commands", not changing files is only asked.',
+ redit:'Edit name and description', rdone:'Done', rdel:'Remove', rhome:'defined in the project', rfile:'from the project\'s own agent file', byfile:'set by the project\'s {0} file', rname:'Name', rdesc:'What it does, when to use it',
+ addrole:'Add a role', tpl:'Start from', tpl0:'Blank', add:'Add', needname:'Write a name first.',
+ other_role:'Everyone else (no role)', other_hint:'Most starts name no role. Leave this empty to leave them alone. A "fork" keeps the main chat\'s model; this cannot change it.',
+ limits:'Limits',
+ l_atOnce:'At most how many at once', l_depth:'How deep (members starting members)', l_noRole:'Starts with no role', l_room:'Record and clear when context reaches',
+ nlog:'Log only', nrefuse:'Refuse',
+ d_same:'same as the chat', d_alltools:'all tools', d_allow:'allow', d_app:'not set', d_cc:'Claude Code decides',
+ optdef:'Default ({0})', optproj:'Follow project ({0})', optcc:'Back to default ({0})', on:'on', off:'off', nothing:'none',
+ alsochat:'This chat has its own: {0}',
+ note:'Words for the chat', notehint:'This text is given to the chat. It is asked, not enforced: the chat may not follow it. The counts under "Now" show whether it did.',
+ noteempty:'(No extra words. Claude builds its team its own way.)', noteph:'Add a line of your own (optional)',
+ n_review:'After changing files, have "{0}" check before you say it is done.', n_search:'When many files must be read, start up to {0} "{1}" at once and bring back only findings.',
+ n_search0:'When many files must be read, start several "{0}" at once and bring back only findings.', n_debate:'For a design decision, have "{0}" and "{1}" discuss for two rounds in one shared file, then give one answer.', n_roles:'Start sub-agents with these roles: {0}. Do not name a model yourself.',
+ pend:'{0} change(s) not applied yet', drop:'Discard', review:'See what will happen',
+ s_title:'What will happen', s_cancel:'Cancel', s_proj:'This changes the whole project\'s strategy', s_chat:'This changes one chat only',
+ s_apply:'Apply to "{0}"', s_affect:'Chats that change: {0}. Stopped chats follow it when next opened.', s_affectnone:'No chat is running now. It applies to the next chat opened in this project.',
+ s_file:'Saved in the plugin\'s own data folder, not in the code repository.', s_undo:'After applying, one click undoes it.', s_chatonly:'To make it the rule for the whole project, switch to "Whole project" first.',
+ x_add:'Add role', x_addq:'Add role "{0}"', x_gone:'removed', x_del:'Remove role', x_wayoff:'"{0}" turns off too', x_ren:'Rename role', x_desc:'Description of "{0}"', x_field:'"{0}": {1}', x_other:'Model for everyone else',
+ wh_way:'From the next request (one note is added for the chat; its cache is kept). A new chat has it from the start', wh_role:'Next time this role starts. Running members keep theirs', wh_roledef:'its settings, from the next start', wh_use:'whether the chat uses it', wh_del:'Running members finish. Later starts under this name count as no role',
+ wh_other:'From the next start with no role. If the chat names another model, the strategy wins and it is logged', wh_lim:'From the next start. A start over the limit is refused and the chat is told why', wh_norole:'From the next start', wh_room:'Checked at the end of each turn; the chat is then asked to record and clear', wh_note:'From the next request (one note is added for the chat)',
+ enforced:'Enforced', asked:'Asked',
+ st_title:'Stop this member', st_n1:'It stops at once. What it already changed stays.', st_n2:'The main chat is told, and may start another.', st_go:'Stop "{1}" in "{0}"',
+ ms_title:'Message this member', ms_ph:'Write one line', ms_n1:'It reads this at its next step. It may not follow it.', ms_n2:'This cannot make it skip a permission prompt.', ms_go:'Send to "{1}" in "{0}"',
+ mo_title:'Change this member\'s model', mo_n1:'Takes effect from its next step.', mo_n2:'Its cache starts over, so its context is paid for once more.', mo_n3:'Only this one member. To make it the rule, change the strategy.', mo_go:'Change model of "{1}" in "{0}"',
+ mm_title:'Change the main chat\'s model', me_title:'Change the main chat\'s effort', mm_n1:'The panel switches nothing. Press Cmd+Shift+I for the app\'s model menu and pick there.', mm_n2:'New chats may use it too.', me_n1:'The panel switches nothing. Press Cmd+Shift+E for the app\'s effort menu and pick there.', mm_n3:'Only want the helpers on another model? Change it under "Team strategy"; the main chat stays as it is.', ok:'Got it',
+ cp_title:'Compact the context', cp_n1:'Earlier conversation becomes a short summary. If the chat is busy, this waits for the turn to end.', cp_n2:'Detail is lost. To keep detail, use "Record, then clear".', cp_go:'Compact "{0}"',
+ cl_title:'Record, then clear', cl_n1:'The chat first writes its progress to its handoff file, then clears.', cl_n2:'A clear stops its background work. If members are running, it waits for them.', cl_go:'Have "{0}" record, then clear',
+ rm_title:'Remind the chat of the strategy', rm_n1:'Adds one line for the chat: "The last change is not reviewed yet. Have reviewer check it first."', rm_n2:'This is asked, not enforced. It may not follow.', rm_go:'Remind "{0}"',
+ dn_plan:'Applied.', dn_stop:'Stopped "{0}".', dn_msg:'Sent to "{0}".', dn_model:'"{0}" uses {1} from its next step.', dn_fill:'The command is in the prompt box. It is sent only when you press Return.', dn_cp:'It compacts when this turn ends.', dn_cl:'Asked it to record; it clears when that is written.', dn_rm:'Reminded.', dn_drop:'Changes not applied were discarded.', dn_goto:'Sample: you opened "{0}" in the app. The panel now controls it.',
+ lg_plan:'Strategy: {0} change(s) ({1})', lg_undo:'The last strategy change was undone', lg_stop:'You stopped "{0}"', lg_msg:'You sent "{0}" a line', lg_model:'"{0}" now uses {1}, from its next step', lg_fill:'{0} is in the prompt box, waiting for you to send it', lg_cp:'You asked to compact the context', lg_cl:'You asked it to record, then clear', lg_rm:'You reminded it to review first',
+ now:'now',
+ lg1:'A 5th start at once was refused (limit 4).', lg2:'"Builder" started: the chat asked for Sonnet 5.6, the strategy gave Opus 5.6 (this chat only).', lg3:'One start had no role. Logged.', lg4:'"Thinker A" and "Thinker B" began round 1.', lg5:'Workflow "pre-release check" started. Show only.',
+}};
+const MODELS={fable:'Fable 5.2',opus:'Opus 5.6',sonnet:'Sonnet 5.6',haiku:'Haiku'};
+const EFFORTS=['low','medium','high','xhigh'];
+const SLUG={builder:'builder',reviewer:'reviewer',finder:'finder',thinkA:'thinker-a',thinkB:'thinker-b'};
+const WAYS=['review','search','debate'];
+const WAY_ROLES={review:['builder','reviewer'],search:['finder'],debate:['thinkA','thinkB']};
+const ROLE_START={builder:{},reviewer:{tools:'run'},finder:{model:'haiku',tools:'read'},thinkA:{model:'fable',tools:'read'},thinkB:{model:'opus',tools:'read'}};
+const TPL={tester:{model:'sonnet',tools:'run'},designer:{model:'fable',tools:'read'},writer:{model:'sonnet'}};
+const FIELDS=[['model',Object.keys(MODELS)],['effort',EFFORTS],['tools',['all','run','read']],['ctx',['100k','150k','200k']]];
+const LIMITS=[['atOnce',['2','4','8','16'],'64'],['depth',['1','2','3'],'3'],['noRole',['log','refuse'],'d_allow'],['room',['100k','150k','200k'],'d_app']];
+const CMDS=[['/model','c_model'],['/compact','c_compact'],['/clear','c_clear'],['/control','c_control'],['/control all','c_all'],['/strategy','c_plan']];
+const role=(id,o)=>{const r={['role.'+id+'.name']:'@r_'+id,['role.'+id+'.desc']:'@rd_'+id};for(const k in o)r['role.'+id+'.'+k]=o[k];return r};
+const PROJECTS=[
+ {id:'p1',hue:'teal',files:['reviewer'],name:{zh:'茶铺网站',en:'tea-shop-site'},plan:{'way.review':'on','way.search':'on',...role('builder',{model:'sonnet',effort:'high'}),...role('reviewer',{model:'opus'}),...role('finder',{model:'haiku',tools:'read'}),'limit.atOnce':'4','limit.depth':'1','limit.noRole':'log','limit.room':'150k'}},
+ {id:'p2',hue:'plum',name:{zh:'记账小程序',en:'ledger-app'},plan:{'way.debate':'on',...role('thinkA',{model:'fable',tools:'read'}),...role('thinkB',{model:'opus',tools:'read'}),'limit.atOnce':'2'}},
+ {id:'p3',hue:'olive',name:{zh:'读书笔记',en:'reading-notes'},plan:{}}];
+const CHATS=[
+ {id:'c1',p:'p1',state:'working',title:{zh:'修复结账页',en:'Fix the checkout page'},model:'fable',effort:'high',used:82,plan:{'role.builder.model':'opus'},stat:[7,1,1,1,3,2],
+  agents:[{id:'a1',role:'builder',model:'opus',effort:'high',state:'run',tok:38,task:{zh:'改结账表单的校验',en:'Change the checkout form checks'}},
+          {id:'a2',role:'reviewer',model:'opus',effort:'high',state:'done',tok:21,task:{zh:'检查上一处改动',en:'Check the last change'}},
+          {id:'a3',role:'finder',model:'haiku',effort:'',state:'done',tok:12,task:{zh:'找出用到价格的文件',en:'Find the files that use prices'}},
+          {id:'a4',role:null,model:'sonnet',effort:'',state:'run',tok:9,task:{zh:'查一个库的用法',en:'Look up how a library is used'}}],
+  log:[['10:42','lg1'],['10:40','lg2'],['10:31','lg3']]},
+ {id:'c2',p:'p1',state:'working',title:{zh:'商品页改版',en:'Redo the product page'},model:'sonnet',effort:'medium',used:36,plan:{},stat:[3,0,0,0,1,1],
+  agents:[{id:'b1',role:'finder',model:'haiku',effort:'',state:'run',tok:6,task:{zh:'找出商品页用到的样式',en:'Find the styles the product page uses'}},{id:'b2',flow:true,state:'run'}],log:[['10:12','lg5']]},
+ {id:'c3',p:'p1',state:'stopped',title:{zh:'上周的部署问题',en:'Last week\'s deploy problem'},model:'opus',effort:'high',used:118,plan:{},stat:[5,2,0,0,4,3],agents:[],log:[]},
+ {id:'c4',p:'p2',state:'working',title:{zh:'导入银行账单',en:'Import bank statements'},model:'opus',effort:'high',used:54,plan:{},stat:[2,0,0,0,0,0],
+  agents:[{id:'d1',role:'thinkA',model:'fable',effort:'',state:'run',tok:17,task:{zh:'提出账单格式的方案',en:'Propose a statement format'}},{id:'d2',role:'thinkB',model:'opus',effort:'',state:'run',tok:15,task:{zh:'回应对方的方案',en:'Reply to the proposal'}}],log:[['10:38','lg4']]},
+ {id:'c5',p:'p3',state:'stopped',title:{zh:'整理标签',en:'Tidy the tags'},model:'sonnet',effort:'medium',used:22,plan:{},stat:[1,1,0,0,0,0],agents:[],log:[]}];
+
+const S={lang:'zh',view:'pane',here:'c1',chat:'c1',tab:'now',scope:'chat',open:null,pending:{},sheet:null,toast:'',toastUndo:false,pick:false,theme:'auto',fill:'',more:false,edit:null,nr:{tpl:'',name:'',desc:''},undo:null,seq:1};
+const esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const t=(k,...a)=>{let s=(T[S.lang][k]??k);a.forEach((v,i)=>{s=s.split('{'+i+'}').join(v)});return s};
+const L=o=>o[S.lang];
+const cur=()=>CHATS.find(c=>c.id===S.chat);
+const hereChat=()=>CHATS.find(c=>c.id===S.here);
+const isHere=c=>c.id===S.here;
+const proj=id=>PROJECTS.find(p=>p.id===id);
+const word=v=>v&&v[0]==='@'?t(v.slice(1)):v;
+const chip=(p,big)=>`<span class="chip ${p.hue}${big?' big':''}" aria-hidden="true">${esc(L(p.name).slice(0,1).toUpperCase())}</span>`;
+const srcName=s=>t(s==='chat'&&!isHere(cur())?'lchat_o':'l'+s);
+const scopeName=()=>S.scope==='project'?t('sproj'):isHere(cur())?t('schat'):t('schat_o');
+
+/* The three layers. An empty value falls through to the next one. "default" in a chat means: back to Claude Code's default. */
+function saved(key,chat,scope){
+  if(scope==='chat'&&key in chat.plan)return{v:chat.plan[key],src:'chat'};
+  const p=proj(chat.p).plan;
+  if(key in p)return{v:p[key],src:'project'};
+  return{v:'',src:'default'};
+}
+function shown(key){
+  const c=cur();
+  if(key in S.pending){
+    const pv=S.pending[key];
+    if(pv===null){const b=S.scope==='chat'?saved(key,c,'project'):{v:'',src:'default'};return{...b,changed:true}}
+    return{v:pv,src:S.scope,changed:true};
+  }
+  return saved(key,c,S.scope);
+}
+const real=v=>v==='default'?'':v;
+const layerOf=()=>S.scope==='chat'?cur().plan:proj(cur().p).plan;
+function setVal(key,v){
+  const lay=layerOf();
+  if(v===''){if(key in lay)S.pending[key]=null;else delete S.pending[key]}
+  else if(lay[key]===v)delete S.pending[key];
+  else S.pending[key]=v;
+}
+function roleIds(withPending){
+  const c=cur(),ids=[];
+  const add=k=>{const m=/^role\.([^.]+)\.name$/.exec(k);if(m&&m[1]!=='_other'&&!ids.includes(m[1]))ids.push(m[1])};
+  Object.keys(proj(c.p).plan).forEach(add);
+  if(S.scope==='chat'||!withPending)Object.keys(c.plan).forEach(add);
+  if(!withPending)return ids;
+  Object.keys(S.pending).forEach(add);
+  return ids.filter(id=>shown(`role.${id}.name`).v);
+}
+function roleHome(id){const c=cur(),k=`role.${id}.name`;return k in proj(c.p).plan?'project':k in c.plan?'chat':S.scope}
+function roleName(id,c){
+  const v=c?saved(`role.${id}.name`,c,'chat').v:shown(`role.${id}.name`).v;
+  return word(v)||(T[S.lang]['r_'+id]?t('r_'+id):id);
+}
+function toggleWay(key){
+  const now=shown(key).v==='on',nv=now?'off':'on';
+  if(S.scope==='project')setVal(key,nv==='on'?'on':'');
+  else{const inh=saved(key,cur(),'project').v==='on'?'on':'off';setVal(key,nv===inh?'':nv)}
+  if(nv==='on')for(const id of WAY_ROLES[key.slice(4)]){
+    if(shown(`role.${id}.name`).v)continue;
+    setVal(`role.${id}.name`,'@r_'+id);setVal(`role.${id}.desc`,'@rd_'+id);
+    for(const f in ROLE_START[id])setVal(`role.${id}.${f}`,ROLE_START[id][f]);
+  }
+}
+function addRole(){
+  const name=S.nr.name.trim();if(!name){toast(t('needname'));return}
+  let id=name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  if(!id||roleIds(true).includes(id))id='role-'+(S.seq++);
+  setVal(`role.${id}.name`,name);
+  if(S.nr.desc.trim())setVal(`role.${id}.desc`,S.nr.desc.trim());
+  const st=TPL[S.nr.tpl]||{};for(const f in st)setVal(`role.${id}.${f}`,st[f]);
+  S.nr={tpl:'',name:'',desc:''};
+}
+function removeRole(id){
+  const lay=layerOf(),pre=`role.${id}.`;
+  for(const k of Object.keys(S.pending))if(k.startsWith(pre))delete S.pending[k];
+  if(pre+'name' in lay)S.pending[pre+'name']=null;
+  for(const w of WAYS)if(WAY_ROLES[w].includes(id)&&shown('way.'+w).v==='on')toggleWay('way.'+w);
+  if(S.edit===id)S.edit=null;
+}
+function kind(key){
+  if(key.startsWith('way.'))return'way';
+  if(key==='role._other.model')return'other';
+  if(/^role\..+\.(name|desc)$/.test(key))return key.endsWith('.name')&&S.pending[key]===null?'del':'roledef';
+  if(key.startsWith('role.'))return'role';
+  return key==='note'?'note':key==='limit.noRole'?'norole':key==='limit.room'?'room':'lim';
+}
+function defLabel(key){
+  if(key.startsWith('way.'))return t('off');
+  if(key.endsWith('.tools'))return t('d_alltools');
+  if(key.endsWith('.ctx'))return t('d_cc');
+  if(key.startsWith('role.'))return t('d_same');
+  const l=LIMITS.find(x=>'limit.'+x[0]===key)[2];return /^\d/.test(l)?l:t(l);
+}
+function vlabel(key,v){
+  if(v==='')return'';
+  if(v==='default')return t('optdef',defLabel(key));
+  if(key.startsWith('way.'))return v==='on'?t('on'):t('off');
+  if(/\.(name|desc)$/.test(key))return word(v);
+  if(key.endsWith('.model'))return MODELS[v];
+  if(key.endsWith('.tools'))return t({all:'tall',run:'trun',read:'tread'}[v]);
+  if(key==='limit.noRole')return v==='log'?t('nlog'):t('nrefuse');
+  return v;
+}
+function keyLabel(key){
+  const a=key.split('.');
+  if(a[0]==='way')return t('w_'+a[1]);
+  if(key==='role._other.model')return t('x_other');
+  if(a[0]==='role'){
+    const nm=word(shown(`role.${a[1]}.name`).v||saved(`role.${a[1]}.name`,cur(),S.scope).v)||a[1];
+    if(a[2]==='name')return S.pending[key]===null?t('x_del'):saved(key,cur(),S.scope).v?t('x_ren'):t('x_add');
+    if(a[2]==='desc')return t('x_desc',nm);
+    return t('x_field',nm,t('f_'+a[2]));
+  }
+  if(a[0]==='limit')return t('l_'+a[1]);
+  return t('note');
+}
+/* What is waiting, as the reader counts it: a new role is one change, not one per field. */
+function groups(){
+  const g=[],seen={},c=cur();
+  for(const k of Object.keys(S.pending)){
+    const m=/^role\.([^.]+)\./.exec(k);
+    if(m&&m[1]!=='_other'){
+      const nk=`role.${m[1]}.name`;
+      if(S.pending[nk]&&!saved(nk,c,S.scope).v){if(!seen[m[1]]){seen[m[1]]=1;g.push({add:m[1]})}continue}
+    }
+    g.push({key:k});
+  }
+  return g;
+}
+function from(r,id){return`<span class="from ${r.src}${r.changed?' changed':''}"${id?` id="${id}"`:''}><i class="src ${r.src}"></i>${srcName(r.src)}</span>`}
+function waysOn(c,scope,withPending){return WAYS.filter(w=>(withPending?shown('way.'+w):saved('way.'+w,c,scope)).v==='on')}
+function planSummary(c){const w=waysOn(c,'chat',false);return w.length?w.map(x=>t('w_'+x)).join(t('lsep')):t('ldefault')}
+function liveIn(pid){return CHATS.filter(c=>c.p===pid&&c.state!=='stopped')}
+function running(c){return c.agents.filter(a=>a.state==='run').length}
+function memName(a,c){return a.flow?t('flowrow'):a.role?roleName(a.role,c):t('norole')}
+
+function selectHtml(key,opts){
+  const r=shown(key),c=cur(),inh=saved(key,c,'project');
+  const follows=S.scope==='chat'&&inh.src==='project';
+  const first=follows?t('optproj',vlabel(key,inh.v)):t('optdef',defLabel(key));
+  const own=r.src===S.scope?r.v:'';
+  const back=follows?`<option value="default"${own==='default'?' selected':''}>${esc(t('optcc',defLabel(key)))}</option>`:'';
+  return`<select data-key="${key}" aria-label="${esc(keyLabel(key))}"><option value="">${esc(first)}</option>${back}${opts.map(o=>`<option value="${o}"${o===own?' selected':''}>${esc(vlabel(key,o))}</option>`).join('')}</select>`;
+}
+function alsoChat(key){
+  if(S.scope!=='project')return'';
+  const c=cur();return key in c.plan?`<div class="also">${t('alsochat',esc(vlabel(key,c.plan[key])))}</div>`:'';
+}
+
+function nowTab(c){
+  const mine=isHere(c),live=c.state!=='stopped';
+  const lim=real(saved('limit.atOnce',c,'chat').v)||'64',room=real(saved('limit.room',c,'chat').v);
+  const hasPlan=Object.keys(proj(c.p).plan).length||Object.keys(c.plan).length;
+  let h='';
+  if(!live)h+=`<p class="hint" style="padding-top:12px">${t('stoppedline')}</p>`;
+  const act=(arg,label)=>mine&&live?`<div class="acts"><button class="btn" data-act="sheet" data-arg="${arg}">${label}</button></div>`:'';
+  h+=`<div class="sec"><h3>${t('lead')}</h3><div class="rows">
+   <div class="row"><div class="k">${t('model')}</div><div class="v">${MODELS[c.model]}</div>${act('mm',t('chmodel'))}</div>
+   <div class="row"><div class="k">${t('effort')}</div><div class="v">${c.effort}</div>${act('me',t('cheffort'))}</div>
+   <div class="row"><div class="k">${t('ctx')}</div><div class="v num">${room?t('ctxv',c.used,esc(room)):t('ctxv0',c.used)}<div class="meter"><i style="width:${Math.min(100,c.used/2)}%"></i></div></div>${mine&&live?`<div class="acts"><button class="btn" data-act="sheet" data-arg="cp">${t('compact')}</button><button class="btn" data-act="sheet" data-arg="cl">${t('clear')}</button></div>`:''}</div></div></div>`;
+  h+=`<div class="sec"><h3>${t('team')}<span>${live?t('teamsum',running(c),esc(lim)):''}</span></h3><div class="rows">`;
+  if(!c.agents.length)h+=`<div class="row hint">${t('none')}</div>`;
+  for(const a of c.agents){
+    const isOpen=S.open===a.id,can=mine&&!a.flow&&a.state==='run';
+    const sub=a.flow?t('flowsub'):(mine?esc(L(a.task)):t('notask'));
+    h+=`<div class="mem"><div class="mrow"><button class="mx" data-act="open" data-arg="${a.id}" aria-expanded="${isOpen}"><i class="dot ${a.state}"></i><span class="rn${a.flow||a.role?'':' norole'}">${esc(memName(a,c))}<em>${t(a.state)}</em></span><span class="md num">${a.flow?'':MODELS[a.model]+(a.effort?' '+a.effort:'')}</span><span class="sub"><span>${sub}</span>${a.flow?'':`<span class="num">${a.tok}k</span>`}${!a.flow&&!a.role?`<span>${t('logged')}</span>`:''}</span></button>${can?`<button class="btn stop" data-act="sheet" data-arg="st:${a.id}">${t('stop')}</button>`:''}</div>`;
+    if(isOpen){
+      if(a.flow)h+=`<div class="open hint">${t('flowsub')}</div>`;
+      else if(a.state!=='run')h+=`<div class="open hint">${t('cantdone')}</div>`;
+      else if(!mine)h+=`<div class="open hint"><span>${t('needgo')}</span></div>`;
+      else h+=`<div class="open"><button class="btn" data-act="sheet" data-arg="ms:${a.id}">${t('msg')}</button><button class="btn" data-act="sheet" data-arg="mo:${a.id}">${t('swmodel')}</button></div>`;
+    }
+    h+='</div>';
+  }
+  h+='</div></div>';
+  const st=c.stat,rev=saved('way.review',c,'chat').v==='on';
+  h+=`<div class="sec"><h3>${t('kept')}</h3><div class="rows">${hasPlan?'':`<div class="row hint">${t('keptnone')}</div>`}
+   <div class="row"><div class="v num">${t('k_starts',st[0],st[1])}</div></div>
+   ${hasPlan?`<div class="row"><div class="v num">${t('k_enf',st[2],st[3])}</div></div>`:''}
+   ${rev?`<div class="row"><div class="v num">${t('k_rev',st[4],st[5])}</div>${mine&&live&&st[5]<st[4]?`<div class="acts"><button class="btn" data-act="sheet" data-arg="rm">${t('remind')}</button></div>`:''}</div>`:''}</div></div>`;
+  if(c.log.length)h+=`<div class="sec"><h3>${t('log')}</h3><div class="rows log">${c.log.map(l=>`<div><time>${esc(l[0])}</time><span>${l[2]?esc(l[1]):t(l[1])}</span></div>`).join('')}</div></div>`;
+  h+=`<div class="sec"><button class="btn quiet" data-act="more" aria-expanded="${S.more}">${S.more?'&#9662;':'&#9656;'} ${t('more')}</button>`;
+  if(S.more){
+    h+=`<h3 style="margin-top:8px">${t('cmds')}</h3><div class="rows">${CMDS.map(([c1,d])=>`<div class="cmd"><code>${c1}</code><span>${t(d)}</span>${mine&&live?`<button class="btn" data-act="fill" data-arg="${c1}">${t('cmdfill')}</button>`:''}</div>`).join('')}</div>`;
+    if(c.p==='p1')h+=`<h3 style="margin-top:14px">${t('setup')}</h3><div class="rows">${['su_1','su_2','su_3','su_4'].map(k=>`<div class="row"><div class="v">${t(k)}</div></div>`).join('')}</div>`;
+  }
+  h+='</div>';
+  return h;
+}
+
+/* The chat must read the name it can start, not only the one on screen. */
+function regName(id){const n=roleName(id),s=SLUG[id]||id;return n.toLowerCase().replace(/\s+/g,'-')===s?s:n+t('par',s)}
+function noteText(){
+  const w=waysOn(cur(),S.scope,true),n=real(shown('limit.atOnce').v),out=[],ids=roleIds(true),nm=regName;
+  if(w.includes('review'))out.push(t('n_review',nm('reviewer')));
+  if(w.includes('search'))out.push(n?t('n_search',n,nm('finder')):t('n_search0',nm('finder')));
+  if(w.includes('debate'))out.push(t('n_debate',nm('thinkA'),nm('thinkB')));
+  if(ids.length)out.push(t('n_roles',ids.map(nm).join(t('lsep'))));
+  const own=real(shown('note').v);if(own)out.push(own);
+  return out.length?out.join('\n'):t('noteempty');
+}
+function pendHtml(){
+  const np=groups().length;
+  return np?`<div class="pend"><span>${t('pend',np)}</span><button class="btn" data-act="drop">${t('drop')}</button><button class="btn pri" data-act="sheet" data-arg="plan">${t('review')}</button></div>`:'';
+}
+function planTab(c){
+  let h=`<div class="scope"><span class="hint">${t('scopeq')}</span><span class="seg" role="group"><button data-act="scope" data-arg="chat" aria-pressed="${S.scope==='chat'}">${isHere(c)?t('schat'):t('schat_o')}</button><button data-act="scope" data-arg="project" aria-pressed="${S.scope==='project'}">${t('sproj')}</button></span></div>
+   ${S.scope==='chat'?`<p class="hint" style="padding-top:6px">${t('schathint',esc(L(c.title)))}</p>`:''}
+   <div class="legend hint"><span>${t('legend')}</span>${(S.scope==='chat'?['default','project','chat']:['default','project']).map(s=>`<span class="from ${s}"><i class="src ${s}"></i>${srcName(s)}</span>`).join('')}</div>`;
+  if(S.undo&&S.undo.chat===c.id&&!Object.keys(S.pending).length)h+=`<div class="undoline"><span>${t('undoline')}</span><button class="btn" data-act="undo">${t('undo')}</button></div>`;
+  h+=`<div class="sec"><h3>${t('ways')}<span>${t('waysnone')}</span></h3><div class="rows">`;
+  for(const w of WAYS){const k='way.'+w,r=shown(k);
+    h+=`<div class="way"><button class="sw" role="switch" aria-checked="${r.v==='on'}" aria-label="${esc(t('w_'+w))}" data-act="way" data-arg="${k}"></button><h4>${t('w_'+w)}</h4>${from(r)}<p>${t('w_'+w+'_d')}</p><p class="hold">${t('w_'+w+'_h')}</p>${alsoChat(k)?`<p>${alsoChat(k)}</p>`:''}</div>`;}
+  h+='</div></div>';
+  h+=`<div class="sec"><h3>${t('roles')}<span>${t('roleshint')}</span></h3><div class="rows">`;
+  for(const id of roleIds(true)){
+    const file=(proj(c.p).files||[]).includes(id),own=!file&&roleHome(id)===S.scope,nk=`role.${id}.name`,dk=`role.${id}.desc`;
+    h+=`<div class="role"><div class="rh"><h4>${esc(roleName(id))}<code>${esc(SLUG[id]||id)}</code>${shown(nk).changed?'<span class="from changed"></span>':''}</h4>${own?`<button class="btn quiet" data-act="edit" data-arg="${id}">${S.edit===id?t('rdone'):t('redit')}</button><button class="btn quiet stop" data-act="rmrole" data-arg="${id}">${t('rdel')}</button>`:`<span class="hint">${file?t('rfile'):t('rhome')}</span>`}</div>`;
+    if(S.edit===id&&own)h+=`<div class="addrole"><div class="fld"><label>${t('rname')}</label><input class="tin" data-text="${nk}" value="${esc(word(shown(nk).v))}" aria-label="${esc(t('rname'))}"></div><div class="fld wide"><label>${t('rdesc')}</label><input class="tin" data-text="${dk}" value="${esc(word(shown(dk).v))}" aria-label="${esc(t('rdesc'))}"></div></div>`;
+    else h+=`<p class="hint rd">${esc(word(shown(dk).v))}</p>`;
+    h+='<div class="fields">';
+    for(const[f,opts]of FIELDS){const k=`role.${id}.${f}`;if(file&&f!=='model'){h+=`<div class="fld"><label>${t('f_'+f)}</label><div class="hint">${t('byfile',esc(SLUG[id]||id))}</div></div>`;continue}h+=`<div class="fld"><label>${t('f_'+f)}</label>${selectHtml(k,opts)}${from(shown(k))}${alsoChat(k)}</div>`}
+    h+='</div></div>';
+  }
+  const ok='role._other.model';
+  h+=`<div class="role"><div class="rh"><h4>${t('other_role')}</h4></div><p class="hint rd">${t('other_hint')}</p><div class="fields"><div class="fld"><label>${t('f_model')}</label>${selectHtml(ok,Object.keys(MODELS))}${from(shown(ok))}${alsoChat(ok)}</div></div></div>`;
+  h+=`<p class="hint" style="padding-top:8px">${t('toolshint')}</p>
+   <div class="addrole" id="addrole"><div class="fld"><label>${t('tpl')}</label><select data-nr="tpl" aria-label="${esc(t('tpl'))}"><option value="">${t('tpl0')}</option>${Object.keys(TPL).map(k=>`<option value="${k}"${S.nr.tpl===k?' selected':''}>${t('r_'+k)}</option>`).join('')}</select></div>
+    <div class="fld"><label>${t('rname')}</label><input class="tin" data-nr="name" value="${esc(S.nr.name)}" aria-label="${esc(t('rname'))}"></div>
+    <div class="fld wide"><label>${t('rdesc')}</label><input class="tin" data-nr="desc" value="${esc(S.nr.desc)}" aria-label="${esc(t('rdesc'))}"></div>
+    <div class="fld"><button class="btn" data-act="addrole">${t('addrole')}</button></div></div></div></div>`;
+  h+=`<div class="sec"><h3>${t('limits')}</h3><div class="rows">`;
+  for(const[l,opts]of LIMITS){const k='limit.'+l;h+=`<div class="lim"><span>${t('l_'+l)} <span class="hold">${l==='room'?`<span class="ask">${t('asked')}</span>`:`<b>${t('enforced')}</b>`}</span></span>${selectHtml(k,opts)}${from(shown(k))}${alsoChat(k)}</div>`}
+  h+='</div></div>';
+  h+=`<div class="sec"><h3>${t('note')}<span class="hold"><span class="ask">${t('asked')}</span></span></h3><p class="hint">${t('notehint')}</p><div class="note" id="noteprev">${esc(noteText())}</div>
+   <input class="noteinput" data-text="note" value="${esc(shown('note').src===S.scope?shown('note').v:'')}" placeholder="${esc(t('noteph'))}" aria-label="${esc(t('noteph'))}"> ${from(shown('note'),'notefrom')}</div>`;
+  return h;
+}
+
+function targetBox(c){
+  const p=proj(c.p),mine=isHere(c);
+  return`<div class="tg${mine?'':' other'}">${chip(p,true)}<div><small>${esc(L(p.name))}</small><b>${esc(L(c.title))}</b></div><span class="tag${mine?' here':''}" style="margin-left:auto">${mine?t('here'):t('other')}</span></div>`;
+}
+function sheetHtml(){
+  const sh=S.sheet;if(!sh)return'';
+  const c=cur(),p=proj(c.p),ct=esc(L(c.title));
+  let title,body='',notes=[],go,danger=false,info=false,box=targetBox(c);
+  const a=sh.agent?c.agents.find(x=>x.id===sh.agent):null,an=a?esc(memName(a,c)):'';
+  if(sh.kind==='plan'){
+    title=t('s_title');
+    if(S.scope==='project'){
+      const live=liveIn(p.id);
+      box=`<div class="tg">${chip(p,true)}<div><small>${t('s_proj')}</small><b>${esc(L(p.name))}</b></div></div>`;
+      notes.push(live.length?t('s_affect',live.map(x=>esc(L(x.title))+(isHere(x)?t('par',t('here')):'')).join(t('lsep'))):t('s_affectnone'));
+    }else{box=targetBox(c)+`<p class="hint" style="margin:6px 16px 0">${t('s_chat')}</p>`;notes.push(t('s_chatonly'))}
+    for(const g of groups()){
+      if(g.add){
+        const id=g.add,bits=FIELDS.map(([f])=>[f,shown(`role.${id}.${f}`).v]).filter(x=>x[1]).map(([f,v])=>t('f_'+f)+' '+esc(vlabel(`role.${id}.${f}`,v))).join(t('sep'));
+        body+=`<div class="chg"><b>${t('x_addq',esc(roleName(id)))}</b> <span class="from ${S.scope}"><i class="src ${S.scope}"></i>${srcName(S.scope)}</span><div>${esc(word(shown(`role.${id}.desc`).v))}</div>${bits?`<div class="hint">${bits}</div>`:''}<div class="hold"><b>${t('enforced')}</b>${t('colon')}${t('wh_roledef')}${t('stop_')} <span class="ask">${t('asked')}</span>${t('colon')}${t('wh_use')}${t('stop_')}</div></div>`;
+        continue;
+      }
+      const k=g.key,before=saved(k,c,S.scope),after=shown(k),kd=kind(k);
+      const wh={way:'wh_way',role:'wh_role',roledef:'wh_roledef',del:'wh_del',other:'wh_other',lim:'wh_lim',norole:'wh_norole',room:'wh_room',note:'wh_note'}[kd];
+      const asked=kd==='way'||kd==='note'||kd==='room',text=/\.(name|desc)$/.test(k)||k==='note';
+      const show=r=>`${r.v===''?(text?t('nothing'):esc(defLabel(k))):esc(vlabel(k,r.v))} <span class="from ${r.src}"><i class="src ${r.src}"></i>${srcName(r.src)}</span>`;
+      body+=`<div class="chg"><b>${esc(keyLabel(k))}</b><div>${show(before)}<span class="arrow">&#8594;</span>${kd==='del'?t('x_gone'):show(after)}</div>${kd==='del'?WAYS.filter(w=>WAY_ROLES[w].includes(k.split('.')[1])&&'way.'+w in S.pending).map(w=>`<div class="also">${t('x_wayoff',t('w_'+w))}</div>`).join(''):''}<div class="hold">${asked?`<span class="ask">${t('asked')}</span>`:`<b>${t('enforced')}</b>`}${t('colon')}${t(wh)}${t('stop_')}</div></div>`;
+    }
+    notes.push(t('s_file'),t('s_undo'));
+    go=t('s_apply',S.scope==='project'?esc(L(p.name)):ct);
+  }else if(sh.kind==='st'){title=t('st_title');notes=[t('st_n1'),t('st_n2')];go=t('st_go',ct,an);danger=true}
+  else if(sh.kind==='ms'){title=t('ms_title');body=`<textarea id="msgtext" rows="2" placeholder="${esc(t('ms_ph'))}" aria-label="${esc(t('ms_ph'))}"></textarea>`;notes=[t('ms_n1'),t('ms_n2')];go=t('ms_go',ct,an)}
+  else if(sh.kind==='mo'){title=t('mo_title');body=`<select id="pickval" aria-label="${esc(t('model'))}">${Object.keys(MODELS).map(m=>`<option value="${m}"${m===a.model?' selected':''}>${MODELS[m]}</option>`).join('')}</select>`;notes=[t('mo_n1'),t('mo_n2'),t('mo_n3')];go=t('mo_go',ct,an)}
+  else if(sh.kind==='mm'||sh.kind==='me'){info=true;title=t(sh.kind+'_title');notes=sh.kind==='mm'?[t('mm_n1'),t('mm_n2'),t('mm_n3')]:[t('me_n1'),t('mm_n3')];go=t('ok')}
+  else if(sh.kind==='cp'){title=t('cp_title');notes=[t('cp_n1'),t('cp_n2')];go=t('cp_go',ct)}
+  else if(sh.kind==='cl'){title=t('cl_title');notes=[t('cl_n1'),t('cl_n2')];go=t('cl_go',ct);danger=true}
+  else{title=t('rm_title');notes=[t('rm_n1'),t('rm_n2')];go=t('rm_go',ct)}
+  return`<div class="veil" data-act="veil"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${title}</h2>${box}<div class="bd">${body}<ul>${notes.map(n=>`<li>${n}</li>`).join('')}</ul></div><div class="ft">${info?'':`<button class="btn" data-act="cancel">${t('s_cancel')}</button>`}<button class="btn pri${danger?' stop':''}" data-act="confirm">${go}</button></div></div></div>`;
+}
+
+function render(){
+  const c=cur(),p=proj(c.p),hc=hereChat(),hp=proj(hc.p),full=S.view==='full',mine=isHere(c),liveN=CHATS.filter(x=>x.state!=='stopped').length;
+  document.documentElement.lang=S.lang==='zh'?'zh-Hans':'en';
+  if(S.theme==='auto')document.documentElement.removeAttribute('data-theme');else document.documentElement.dataset.theme=S.theme;
+  document.title=S.lang==='zh'?'会话控制：示例稿（数据都是编的）':'Session control: sample page (made-up data)';
+  const seg=(act,items,curv)=>`<span class="seg" role="group">${items.map(([v,l])=>`<button data-act="${act}" data-arg="${v}" aria-pressed="${v===curv}">${l}</button>`).join('')}</span>`;
+  const inProj=S.tab==='plan'&&S.scope==='project',live=liveIn(p.id);
+  let strip='';
+  if(inProj)strip=`<div class="otherline">${live.length?t('projline',esc(L(p.name)),live.length,live.map(x=>esc(L(x.title))+(isHere(x)?t('par',t('here')):'')).join(t('lsep'))):t('projline0',esc(L(p.name)))}</div>`;
+  else if(!mine&&c.state!=='stopped')strip=`<div class="otherline">${t('otherline')}</div>`;
+  let h=`<div class="ribbon"><strong>${t('sample')}</strong><span class="sp"></span>${seg('view',[['pane',t('vpane')],['full',t('vfull')]],S.view)}${seg('theme',[['auto',t('auto')],['light',t('light')],['dark',t('dark')]],S.theme)}${seg('lang',[['zh','中文'],['en','English']],S.lang)}</div>`;
+  h+=`<div class="app${full?' full':''}">
+   <aside class="appside" aria-label="${esc(t('appside'))}"><h2>${t('appside')}</h2>${CHATS.filter(x=>x.state!=='stopped').map(x=>`<button class="${isHere(x)?'on':''}" data-act="appchat" data-arg="${x.id}">${esc(L(x.title))}</button>`).join('')}</aside>
+   <div class="talk"><div class="lines" aria-hidden="true"><div class="me"><i></i><i style="width:60%"></i></div><i style="width:78%"></i><i style="width:64%"></i><i style="width:71%"></i><div class="me"><i style="width:80%"></i></div><i style="width:58%"></i><i style="width:74%"></i><p class="cap">${t('talkcap')}</p></div>
+    <div class="band">${chip(hp)}<span><b>${esc(L(hp.name))}</b> &#8250; <b>${esc(L(hc.title))}</b>${t('sep')}${t('bandteam',running(hc))}${t('sep')}${t('bandplan',esc(planSummary(hc)))}</span></div>
+    <div class="box">${S.fill?`<code>${esc(S.fill)}</code><small>${t('filled')}</small>`:t('prompt')}</div></div>
+   <section class="pane" aria-label="${esc(t('title'))}">
+    <div class="ptop"><h1>${t('title')}</h1>${full?`<button class="btn" data-act="view" data-arg="pane">${t('back')}</button>`:`<button class="btn" data-act="view" data-arg="full">${t('all',liveN)}</button>`}</div>
+    <div class="pbody">
+     <nav class="picker" ${full&&S.pick?'':'hidden'} aria-label="${esc(t('pick'))}">${PROJECTS.map(pr=>`<div class="proj">${chip(pr)}<div><span class="pn">${esc(L(pr.name))}</span><small>${t('bandplan',esc(WAYS.filter(w=>pr.plan['way.'+w]==='on').map(w=>t('w_'+w)).join(t('lsep'))||t('ldefault')))}</small></div></div>${CHATS.filter(x=>x.p===pr.id).map(x=>`<button class="chatrow" data-act="chat" data-arg="${x.id}" aria-current="${x.id===c.id}"><i class="dot ${x.state}"></i><span class="ct">${esc(L(x.title))}</span><small>${isHere(x)?t('here'):t(x.state)}</small></button>`).join('')}`).join('')}</nav>
+     <div class="main">
+      <div class="target${mine?'':' other'}">${chip(p,true)}<div class="who"><div class="pj">${esc(L(p.name))}</div><div class="ch">${esc(L(c.title))}</div></div>
+       <div><div class="st"><i class="dot ${c.state}"></i>${t(c.state)} <span class="tag${mine?' here':''}">${mine?t('here'):t('other')}</span></div>
+       <div class="st" style="margin-top:5px">${!mine?`<button class="btn" data-act="chat" data-arg="${hc.id}">${t('gohere')}</button>`:''}${full?`<button class="btn onlynarrow" data-act="pick">${S.pick?t('hidepick'):t('pick')}</button>`:''}</div></div></div>
+      ${strip}
+      <div class="tabs" role="tablist"><button role="tab" data-act="tab" data-arg="now" aria-selected="${S.tab==='now'}">${t('tnow')}</button><button role="tab" data-act="tab" data-arg="plan" aria-selected="${S.tab==='plan'}">${t('tplan')}</button></div>
+      <div class="scroll" id="scroll">${S.tab==='now'?nowTab(c):planTab(c)}</div>
+      <div id="pendwrap">${pendHtml()}</div>
+     </div></div></section></div>`;
+  h+=sheetHtml();
+  if(S.toast)h+=`<div class="toast" role="status"><span>${esc(S.toast)}</span>${S.toastUndo&&S.undo?`<button class="btn" data-act="undo">${t('undo')}</button>`:''}</div>`;
+  const sc=document.getElementById('scroll'),top=sc?sc.scrollTop:0;
+  document.getElementById('root').innerHTML=h;
+  const ns=document.getElementById('scroll');if(ns)ns.scrollTop=top;
+}
+/* Typing must not redraw the field being typed in: only the parts that depend on it. */
+function soft(){
+  const a=document.getElementById('noteprev'),b=document.getElementById('pendwrap'),f=document.getElementById('notefrom');
+  if(a)a.textContent=noteText();
+  if(b)b.innerHTML=pendHtml();
+  if(f)f.outerHTML=from(shown('note'),'notefrom');
+}
+
+let toastTimer=0;
+function toast(s,undo){S.toast=s;S.toastUndo=!!undo;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{S.toast='';const n=document.querySelector('.toast');if(n)n.remove()},undo?7000:2800)}
+function dropPending(say){S.edit=null;if(Object.keys(S.pending).length){S.pending={};if(say)toast(t('dn_drop'))}}
+function addLog(c,text){c.log.unshift([t('now'),text,true])}
+function confirmSheet(){
+  const sh=S.sheet,c=cur(),a=sh.agent?c.agents.find(x=>x.id===sh.agent):null,nm=a?memName(a,c):'';
+  const pv=document.getElementById('pickval');
+  let done,undo=false;
+  if(sh.kind==='plan'){
+    const lay=layerOf(),n=groups().length;
+    S.undo={lay,snap:{...lay},chat:c.id};
+    for(const[k,v]of Object.entries(S.pending)){
+      if(v!==null){lay[k]=v;continue}
+      delete lay[k];
+      const m=/^(role\.[^.]+\.)name$/.exec(k);
+      if(m)for(const x of Object.keys(lay))if(x.startsWith(m[1]))delete lay[x];
+    }
+    S.pending={};S.edit=null;done=t('dn_plan');undo=true;
+    addLog(c,t('lg_plan',n,scopeName()));
+  }
+  else if(sh.kind==='st'){a.state='halted';done=t('dn_stop',nm);addLog(c,t('lg_stop',nm))}
+  else if(sh.kind==='ms'){done=t('dn_msg',nm);addLog(c,t('lg_msg',nm))}
+  else if(sh.kind==='mo'){a.model=pv.value;done=t('dn_model',nm,MODELS[pv.value]);addLog(c,t('lg_model',nm,MODELS[pv.value]))}
+  else if(sh.kind==='mm'||sh.kind==='me'){S.sheet=null;return}
+  else if(sh.kind==='cp'){c.used=Math.round(c.used*.3);done=t('dn_cp');addLog(c,t('lg_cp'))}
+  else if(sh.kind==='cl'){done=t('dn_cl');addLog(c,t('lg_cl'))}
+  else{done=t('dn_rm');addLog(c,t('lg_rm'))}
+  S.sheet=null;toast(done,undo);
+}
+function undoLast(){
+  const u=S.undo;if(!u)return;
+  for(const k of Object.keys(u.lay))delete u.lay[k];
+  Object.assign(u.lay,u.snap);
+  addLog(CHATS.find(c=>c.id===u.chat),t('lg_undo'));
+  S.undo=null;S.pending={};toast(t('undone'));
+}
+document.addEventListener('click',e=>{
+  const el=e.target.closest('[data-act]');if(!el)return;
+  const act=el.dataset.act,arg=el.dataset.arg;
+  if(act==='veil'){if(e.target!==el)return;S.sheet=null}
+  else if(act==='cancel')S.sheet=null;
+  else if(act==='confirm')confirmSheet();
+  else if(act==='undo')undoLast();
+  else if(act==='lang'){S.lang=arg;S.toast=''}
+  else if(act==='theme')S.theme=arg;
+  else if(act==='view'){S.view=arg;if(arg==='pane'){dropPending(S.chat!==S.here);S.chat=S.here;S.open=null}else S.pick=true}
+  else if(act==='pick')S.pick=!S.pick;
+  else if(act==='chat'){if(arg!==S.chat){dropPending(true);S.chat=arg;S.open=null;S.scope='chat'}if(window.innerWidth<860)S.pick=false}
+  else if(act==='appchat'){dropPending(false);S.here=S.chat=arg;S.view='pane';S.fill='';S.open=null;toast(t('dn_goto',L(cur().title)))}
+  else if(act==='tab')S.tab=arg;
+  else if(act==='scope'){if(arg!==S.scope){dropPending(true);S.scope=arg}}
+  else if(act==='open')S.open=S.open===arg?null:arg;
+  else if(act==='more')S.more=!S.more;
+  else if(act==='fill'){S.fill=arg;addLog(cur(),t('lg_fill',arg));toast(t('dn_fill'))}
+  else if(act==='way')toggleWay(arg);
+  else if(act==='edit')S.edit=S.edit===arg?null:arg;
+  else if(act==='rmrole')removeRole(arg);
+  else if(act==='addrole')addRole();
+  else if(act==='drop')dropPending(true);
+  else if(act==='sheet'){const[k,ag]=arg.split(':');S.sheet={kind:k,agent:ag||null}}
+  render();
+  const again=arg===undefined?`[data-act="${act}"]`:`[data-act="${act}"][data-arg="${arg}"]`;
+  const f=S.sheet?(document.querySelector('.sheet [data-act="cancel"]')||document.querySelector('.sheet [data-act="confirm"]')):document.querySelector(again);
+  if(f)f.focus({preventScroll:true});
+});
+document.addEventListener('change',e=>{
+  const el=e.target;
+  if(el.dataset.nr==='tpl'){S.nr.tpl=el.value;S.nr.name=el.value?t('r_'+el.value):'';S.nr.desc=el.value?t('rd_'+el.value):'';render();return}
+  if(!el.dataset.key)return;
+  setVal(el.dataset.key,el.value);render();
+  const f=document.querySelector(`[data-key="${el.dataset.key}"]`);if(f)f.focus({preventScroll:true});
+});
+document.addEventListener('input',e=>{
+  const el=e.target;
+  if(el.dataset.nr&&el.dataset.nr!=='tpl'){S.nr[el.dataset.nr]=el.value;return}
+  if(el.dataset.text){
+    const k=el.dataset.text,v=el.value.trim(),lay=layerOf();
+    if(k.endsWith('.name')&&!v)delete S.pending[k];        /* an empty name is not a removal */
+    else setVal(k,k in lay&&word(lay[k])===v?lay[k]:v);
+    soft();
+  }
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&S.sheet){S.sheet=null;render()}
+  if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.nr){addRole();render()}
+});
+
+/* A link can open a given state, for example #lang=en&view=full&chat=c4&tab=plan&scope=project&theme=dark */
+new URLSearchParams(location.hash.slice(1)).forEach((v,k)=>{
+  if(k==='lang'&&T[v])S.lang=v;
+  if(k==='view'&&(v==='pane'||v==='full')){S.view=v;S.pick=v==='full'}
+  if(k==='chat'&&CHATS.some(c=>c.id===v))S.chat=v;
+  if(k==='tab'&&(v==='now'||v==='plan'))S.tab=v;
+  if(k==='scope'&&(v==='project'||v==='chat'))S.scope=v;
+  if(k==='theme'&&['auto','light','dark'].includes(v))S.theme=v;
+});
+if(S.view==='pane')S.chat=S.here;
+render();
+</script>
+</body>
+</html>
