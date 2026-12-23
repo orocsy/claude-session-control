@@ -170,29 +170,33 @@ export async function leaveRecord($: EngineInterface): Promise<void> {
   })
 }
 
-let ended: { sessionId: string; reason: string } | null = null
+// How the last conversation ended, and the one an unbroken run of clears began with.
+let end = { reason: '', origin: '' }
 
-/** How the conversation before this one ended, for the next look at who this chat is. */
+/** Notes how a conversation ended, for the next look at who this chat is. */
 export const noteEnd = (sessionId: string, reason: string): void => {
-  ended = { sessionId, reason }
+  end = { reason, origin: reason === 'clear' ? end.origin || sessionId : '' }
 }
 
 /** Finds out who this chat is. After a clear it is a new conversation, and the counts start over. */
 export async function identify($: EngineInterface): Promise<void> {
   const before = await getMe($)
   const now = await whoAmI($)
+  if (before !== null && before.sessionId !== now.sessionId) {
+    await setSwaps($, () => ({}))
+    await setIsRoomAsked($, () => false)
+    if (end.reason === 'clear' && now.chat === now.sessionId) await carryOver($, end.origin, now.chat)
+    // Where another conversation was opened, Claude Code brought its own values back.
+    if (end.reason !== 'resume') {
+      await setTold($, () => '')
+      await setMembers($, () => [])
+      await setStats($, () => NO_STATS)
+      await setReaders($, () => [])
+    }
+    end = { reason: '', origin: '' }
+  }
+  // Last, so a step that failed is done again at the next look.
   await setMe($, () => now)
-  if (before === null || before.sessionId === now.sessionId) return
-  await setSwaps($, () => ({}))
-  const how = ended?.sessionId === before.sessionId ? ended.reason : ''
-  // Another conversation was opened here: Claude Code brings its own values back.
-  if (how === 'resume') return
-  if (how === 'clear') await carryOver($, before.chat, now.chat)
-  await setTold($, () => '')
-  await setIsRoomAsked($, () => false)
-  await setMembers($, () => [])
-  await setStats($, () => NO_STATS)
-  await setReaders($, () => [])
 }
 
 /** After a clear the panel asked for, the new conversation is told where its progress is. */
@@ -499,13 +503,18 @@ export async function openPane($: EngineInterface, isFull: boolean): Promise<boo
   return opened.isPlaced
 }
 
-export async function refreshChats($: EngineInterface): Promise<void> {
+/** Answers whether the chat on show was gone, so that the panel went back to this one. */
+export async function refreshChats($: EngineInterface): Promise<boolean> {
   const me = await getMe($)
   await quietly(() => leaveRecord($))
   const rows = await readChats($, me?.chat ?? '')
   await setChats($, () => rows)
   const { viewed } = await getView($)
-  if (viewed !== null && !rows.some(one => one.key === viewed)) await viewChat($, null)
+  if (viewed === null || rows.some(one => one.key === viewed)) return false
+  await viewChat($, null)
+  await setView($, { toast: say(await getLang($), 'tGone') })
+
+  return true
 }
 
 export async function viewChat($: EngineInterface, key: string | null): Promise<void> {

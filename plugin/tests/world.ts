@@ -54,6 +54,13 @@ export const world = (
     box: '',
     stopDeny: undefined as string | undefined,
     sendFailure: undefined as string | undefined,
+    spawnDeny: undefined as string | undefined,
+    isStoreFull: false,
+    /** How many of the next looks at the agent list never come back. */
+    lostLists: 0,
+    /** While set, looks at the agent list wait for it; `waiting` counts them. */
+    listGate: undefined as Promise<void> | undefined,
+    waiting: 0,
     /** The box cannot be read, as where an app draws it itself. */
     isBoxHidden: false,
     /** What happens in a member before its start has answered. */
@@ -74,6 +81,7 @@ export const world = (
       : { value: stored.get(e.key) }
   })
   on('store.set', (_, e) => {
+    if (state.isStoreFull) throw new Error('disk full')
     const version = versions.get(e.key) ?? 0
     if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
     stored.set(e.key, JSON.parse(JSON.stringify(e.value)))
@@ -134,29 +142,43 @@ export const world = (
     return { text: '' }
   })
   on('agent.limits', () => ({ value: { concurrent: 64, depth: 3, isBackgroundEnabled: true } }))
-  on('agent.list', () => ({
-    value: agents.map(one => ({
-      description: '',
-      kind: 'local_agent' as const,
-      taskStatus: one.status,
-      label: '',
-      startTime: 0,
-      cwd: '/work/shop',
-      tokenSamples: [],
-      hasRow: true,
-      ...one,
-    })),
-  }))
+  on('agent.list', async () => {
+    if (state.lostLists > 0) {
+      state.lostLists -= 1
+      await new Promise(() => {})
+    }
+    if (state.listGate !== undefined) {
+      state.waiting += 1
+      await state.listGate
+    }
+
+    return {
+      value: agents.map(one => ({
+        description: '',
+        kind: 'local_agent' as const,
+        taskStatus: one.status,
+        label: '',
+        startTime: 0,
+        cwd: '/work/shop',
+        tokenSamples: [],
+        hasRow: true,
+        ...one,
+      })),
+    }
+  })
   on('agent.register', (_, e) => {
     calls.push({ what: 'register', ...e })
 
     return { value: { agent: `session-control:${e.name}` } }
   })
   on('agent.spawn', async (_, e) => {
-    const id = `a${state.nextId}`
-    state.nextId += 1
+    const id = e.resume?.agentId ?? `a${state.nextId}`
+    if (e.resume === undefined) state.nextId += 1
     const model = e.model === undefined ? e.parentModel : `claude-${e.model}-5-5`
-    agents.push({ id, type: e.subagentType, status: 'running', model, tokenCount: 0 })
+    if (state.spawnDeny !== undefined) return { deny: state.spawnDeny }
+    const old = agents.find(one => one.id === id)
+    if (old === undefined) agents.push({ id, type: e.subagentType, status: 'running', model, tokenCount: 0 })
+    else old.status = 'running'
     calls.push({ what: 'spawn', type: e.subagentType, model: e.model })
     await state.onSpawn?.(id)
 

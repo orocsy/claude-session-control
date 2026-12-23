@@ -14,6 +14,7 @@ import {
   setValue,
   shown,
   toggleWay,
+  undoing,
   waysOn,
 } from '../hooks/plan'
 import { listing, say, wordsFor } from '../hooks/words'
@@ -147,6 +148,26 @@ describe('ways and roles', () => {
     const { plan, before } = applyTo(TEAM.project, pending)
     const later = applyTo({ ...plan, note: 'set by another chat' }, before).plan
     expect(later).toEqual({ ...TEAM.project, note: 'set by another chat' })
+  })
+})
+
+describe('undo', () => {
+  test('never takes the rules from a role another chat changed since', async () => {
+    const pending = toggleWay(NONE, {}, 'project', 'review')
+    const { plan, before } = applyTo({}, pending)
+    const after = Object.fromEntries(Object.keys(before).map(key => [key, plan[key] ?? null]))
+    const renamed = { ...plan, 'role.reviewer.name': 'Auditor' }
+    const left = applyTo(renamed, undoing(renamed, before, after)).plan
+    expect(left).toEqual({
+      'role.reviewer.name': 'Auditor',
+      'role.reviewer.desc': plan['role.reviewer.desc'],
+      'role.reviewer.model': plan['role.reviewer.model'],
+      'role.reviewer.tools': 'run',
+    })
+    // The same for a value that was added to a role this change made.
+    const added = { ...plan, 'role.builder.effort': 'high' }
+    expect(applyTo(added, undoing(added, before, after)).plan['role.builder.name']).toBe('@r_builder')
+    expect(applyTo(plan, undoing(plan, before, after)).plan).toEqual({})
   })
 })
 

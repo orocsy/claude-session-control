@@ -132,6 +132,60 @@ describe('starts', () => {
     expect(of('spawn')).toHaveLength(2)
   })
 
+  test('hold the limit also when a first decision never ends', async ($, on) => {
+    const { of, state, clock } = world(on, {
+      store: { [PROJECT]: { plan: { 'limit.atOnce': '1' }, at: NOW } },
+    })
+    await $.session.start(START)
+    state.lostLists = 1
+    void $.agent.spawn(spawn('Explore', 'core')).catch(() => undefined)
+    const rest = Promise.all([1, 2, 3].map(() => $.agent.spawn(spawn('Explore', 'core'))))
+    // All three stop waiting together and look at the same list.
+    let open = (): void => {}
+    state.listGate = new Promise<void>(resolve => {
+      open = resolve
+    })
+    await clock.advance(5_000)
+    for (let n = 0; n < 200 && state.waiting < 3; n += 1) await clock.advance(0)
+    expect(state.waiting).toBe(3)
+    open()
+    expect((await rest).filter(one => one.deny === undefined)).toHaveLength(1)
+    expect(of('spawn')).toHaveLength(1)
+  })
+
+  test('give the place back when Claude Code itself refuses one', async ($, on) => {
+    const { state } = world(on, { store: { [PROJECT]: { plan: { 'limit.atOnce': '1' }, at: NOW } } })
+    await $.session.start(START)
+    state.spawnDeny = 'no'
+    expect((await $.agent.spawn(spawn('Explore', 'core'))).deny).toBe('no')
+    state.spawnDeny = undefined
+    expect((await $.agent.spawn(spawn('Explore', 'core'))).deny).toBe(undefined)
+  })
+
+  test('count a member that is woken again once, and leave it what it may do', async ($, on) => {
+    const { agents, state, stored } = world(on, { store: { [PROJECT]: TEAM } })
+    await $.session.start(START)
+    const { agentId = '' } = await $.agent.spawn(spawn('session-control:builder', 'user'))
+    const [first] = agents
+    if (first !== undefined) first.status = 'completed'
+    stored.set(PROJECT, { plan: { ...TEAM.plan, 'role.builder.tools': 'read' }, at: NOW })
+    let answer = (): void => {}
+    state.onSpawn = () =>
+      new Promise<void>(resolve => {
+        answer = resolve
+      })
+    const woken = $.agent.spawn(spawn('session-control:builder', 'user', { resume: { agentId } }))
+    while (first?.status !== 'running') await Promise.resolve()
+    state.onSpawn = undefined
+    // Listed as running while its start has not answered yet: one of two places is free.
+    expect((await $.agent.spawn(spawn('Explore', 'core'))).deny).toBe(undefined)
+    expect((await $.agent.spawn(spawn('Explore', 'core'))).deny).toContain('allows 2')
+    answer()
+    await woken
+    const asked = await $.tool.check({ tool: 'Bash', input: { command: 'x' }, agentId })
+    expect(asked).toMatchObject({ decision: 'allow' })
+  })
+
   test('of a member are refused where the depth is 1', async ($, on) => {
     world(on, { store: { [PROJECT]: TEAM } })
     await $.session.start(START)
@@ -251,6 +305,38 @@ describe('who this chat is', () => {
     expect(stored.get('chat:s-new')).toMatchObject({ plan: { note: 'Only here.' } })
     await $.agent.spawn(spawn('Explore', 'core'))
     expect(stored.get('record:s-new')).toMatchObject({ stats: { starts: 1 } })
+  })
+
+  test('two clears in a row still take the settings along', async ($, on) => {
+    const { state, stored } = world(on, {
+      store: { 'chat:s-here': { plan: { note: 'Only here.' }, at: NOW } },
+      env: { CLAUDE_CODE_HOST_SESSION_ID: '' },
+    })
+    await $.session.start(START)
+    await $.prompt.submit(PROMPT)
+    await $.session.end({ reason: 'clear', sessionId: 's-here', resume: { id: 's-here' } })
+    await $.session.end({ reason: 'clear', sessionId: 's-two', resume: { id: 's-two' } })
+    state.sessionId = 's-three'
+    await $.prompt.submit(PROMPT)
+    expect(stored.get('chat:s-three')).toMatchObject({ plan: { note: 'Only here.' } })
+  })
+
+  test('a clear and then an earlier conversation, with no word between, keeps that one whole', async ($, on) => {
+    const { told, state, stored } = world(on, {
+      store: { [PROJECT]: TEAM, 'chat:s-here': { plan: { note: 'Only here.' }, at: NOW } },
+      env: { CLAUDE_CODE_HOST_SESSION_ID: '' },
+    })
+    await $.session.start(START)
+    await $.prompt.submit(PROMPT)
+    await $.agent.spawn(spawn('Explore', 'core'))
+    await $.session.end({ reason: 'clear', sessionId: 's-here', resume: { id: 's-here' } })
+    await $.session.end({ reason: 'resume', sessionId: 's-two', resume: { id: 's-two' } })
+    state.sessionId = 's-earlier'
+    await $.prompt.submit(PROMPT)
+    await $.agent.spawn(spawn('session-control:builder', 'user'))
+    expect(stored.get('record:s-earlier')).toMatchObject({ stats: { starts: 2 } })
+    expect(stored.get('chat:s-earlier')).toBe(undefined)
+    expect(told().filter(text => text.includes('Only here.'))).toHaveLength(1)
   })
 
   test('opening an earlier conversation keeps what Claude Code brought back with it', async ($, on) => {

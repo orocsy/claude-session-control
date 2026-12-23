@@ -106,13 +106,13 @@ type Flight = { type: string; id: string | null | undefined }
 type Places = { flights: Set<Flight>; known: Set<string> }
 
 /** How many run now, with the starts that are on their way and may or may not be listed yet. */
-const countRunning = async (
-  $: EngineInterface,
+const countRunning = (
   places: Places,
-  resumed: string | undefined,
-): Promise<number> => {
-  const flights = [...places.flights]
-  const running = (await $.agent.list()).filter(one => isLive(one.status) && one.id !== resumed)
+  early: readonly Flight[],
+  running: readonly { id: string; type: string }[],
+): number => {
+  // Those on their way before the list was asked for, and those let through since.
+  const flights = [...new Set([...early, ...places.flights])]
   // With nothing on its way, whatever is listed was let through before.
   if (flights.length === 0) for (const one of running) places.known.add(one.id)
   const listed = new Set(running.map(one => one.id))
@@ -199,7 +199,7 @@ export const register: Register = on => {
       return run
     }
 
-    const flight: Flight = { type: e.subagentType, id: undefined }
+    const flight: Flight = { type: e.subagentType, id: e.resume?.agentId }
     const before = gate
     let release = (): void => {}
     const mine = new Promise<void>(resolve => {
@@ -218,7 +218,14 @@ export const register: Register = on => {
       kept = await getMembers($)
       const parent = kept.find(one => one.id === e.parentAgentId)
       depth = e.parentAgentId === undefined ? 1 : (parent?.depth ?? 1) + 1
-      count = await countRunning($, places, e.resume?.agentId)
+      const early = [...places.flights]
+      const list = await $.agent.list()
+      // From here to the place taken nothing waits, so no other start comes between.
+      count = countRunning(
+        places,
+        early,
+        list.filter(one => isLive(one.status) && one.id !== e.resume?.agentId),
+      )
       verdict = judge(
         layers,
         {
@@ -248,15 +255,27 @@ export const register: Register = on => {
       return { deny: verdict.deny }
     }
 
-    const started = await next(verdict.model === '' ? e : { ...e, model: verdict.model }).finally(() => {
-      flight.id = null
+    const land = (id: string | null): void => {
+      flight.id = id
+      if (id !== null) places.known.add(id)
       places.flights.delete(flight)
-    })
+    }
+    const started = await next(verdict.model === '' ? e : { ...e, model: verdict.model }).then(
+      one => {
+        land(one.deny === undefined ? (one.agentId ?? null) : null)
+
+        return one
+      },
+      (error: unknown) => {
+        land(null)
+        throw error
+      },
+    )
     if (started.deny !== undefined || started.agentId === undefined) return started
-    flight.id = started.agentId
     const { agentId, model } = started
-    places.known.add(agentId)
-    if (isReadRole(layers, e.subagentType)) await holdReader($, agentId)
+    // A member that is woken again keeps what it started with.
+    const isKnown = e.resume !== undefined && kept.some(one => one.id === agentId)
+    if (!isKnown && isReadRole(layers, e.subagentType)) await holdReader($, agentId)
     await quietly(async () => {
       const lang = await getLang($)
       const old = kept.find(one => one.id === agentId)

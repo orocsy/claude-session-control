@@ -306,8 +306,29 @@ export const applyTo = (plan: Plan, pending: Pending): { plan: Plan; before: Pen
   return { plan: cleanPlan(next), before }
 }
 
-/** What an undo may put back: only the values that still stand as that change left them. */
-export const undoing = (plan: Plan, before: Pending, after: Pending): Pending =>
-  Object.fromEntries(Object.entries(before).filter(([key]) => (plan[key] ?? null) === (after[key] ?? null)))
+const roleOfKey = (key: string): string => (/^role\.[^_]/.test(key) ? (key.split('.')[1] ?? '') : '')
+
+/**
+ * What an undo may put back: the values that still stand as that change left
+ * them. A role is one unit: when any part of it was changed since, or added to
+ * a role that change made, all of it stays, so no role loses half its rules.
+ */
+export const undoing = (plan: Plan, before: Pending, after: Pending): Pending => {
+  const isAsLeft = (key: string) => (plan[key] ?? null) === (after[key] ?? null)
+  const touched = new Set([
+    ...Object.keys(before)
+      .filter(key => !isAsLeft(key))
+      .map(roleOfKey),
+    ...Object.keys(plan)
+      .filter(key => !(key in after) && before[`role.${roleOfKey(key)}.name`] === null)
+      .map(roleOfKey),
+  ])
+
+  return Object.fromEntries(
+    Object.entries(before).filter(([key]) =>
+      roleOfKey(key) === '' ? isAsLeft(key) : !touched.has(roleOfKey(key)),
+    ),
+  )
+}
 
 export const toTokens = (size: string): number => (/^\d+k$/.test(size) ? parseInt(size, 10) * 1000 : 0)

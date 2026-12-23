@@ -159,6 +159,40 @@ test('stopping a member that has ended by itself says so and tells the chat noth
   await ui.unmount()
 })
 
+test('changes that could not be stored stay open, and applying twice at once counts once', async ($, on) => {
+  const { state, stored } = world(on, { store: { [PROJECT]: TEAM } })
+  await $.session.start(START)
+  const ui = await $.ui.mount({ ...PANE(), surface: 'desktop' })
+  await ui.press({ key: 'tab-plan' })
+  await ui.select({ key: 'limit.atOnce', value: '1' })
+  await ui.press({ key: 'review' })
+  state.isStoreFull = true
+  await ui.press({ key: 'go' })
+  expect(await ui.find({ type: 'Text', text: /That did not work/ })).toBeDefined()
+  state.isStoreFull = false
+  await ui.press({ key: 'review' })
+  await Promise.allSettled([ui.press({ key: 'go' }), ui.press({ key: 'go' })])
+  expect(stored.get(CHAT)).toMatchObject({ plan: { 'limit.atOnce': '1' } })
+  await ui.press({ key: 'undo' })
+  expect(stored.get(CHAT)).toMatchObject({ plan: {} })
+  expect((stored.get(CHAT) as { plan: object }).plan).toEqual({})
+  await ui.unmount()
+})
+
+test('a half written role is still in its fields after a look at another screen', async ($, on) => {
+  world(on)
+  await $.session.start(START)
+  const ui = await $.ui.mount({ ...PANE(), surface: 'desktop' })
+  await ui.press({ key: 'tab-plan' })
+  await ui.input({ key: 'new-name-0', text: 'QA', kind: 'change' })
+  await ui.press({ key: 'tab-now' })
+  await ui.press({ key: 'tab-plan' })
+  expect((await ui.find({ key: 'new-name-0' }))?.props.value).toBe('QA')
+  await ui.press({ key: 'add-role' })
+  expect((await ui.find({ key: 'new-name-1' }))?.props.value).toBe('')
+  await ui.unmount()
+})
+
 test('undo leaves alone what another chat changed since', async ($, on) => {
   const { stored } = world(on, { store: { [PROJECT]: TEAM } })
   await $.session.start(START)
@@ -167,8 +201,8 @@ test('undo leaves alone what another chat changed since', async ($, on) => {
   await ui.select({ key: 'scope', value: 'project' })
   await ui.select({ key: 'role.builder.model', value: 'opus' })
   await ui.select({ key: 'limit.atOnce', value: '8' })
-  // Leaving the scope would lose what is not applied yet.
-  await ui.select({ key: 'scope', value: 'chat' })
+  // Leaving the scope would lose what is not applied yet, so it cannot be left.
+  expect(await ui.find({ key: 'scope' })).toBe(undefined)
   expect(await ui.find({ type: 'Text', text: /Apply or discard/ })).toBeDefined()
   await ui.press({ key: 'review' })
   await ui.press({ key: 'go' })
