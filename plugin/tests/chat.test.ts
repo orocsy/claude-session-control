@@ -82,7 +82,9 @@ describe('starting a chat', () => {
   })
 
   test('is not told the strategy is off while its limits hold', async ($, on) => {
-    const { told, stored } = world(on, { store: { [PROJECT]: { plan: { note: 'Be brief.', 'limit.atOnce': '2' }, at: NOW } } })
+    const { told, stored } = world(on, {
+      store: { [PROJECT]: { plan: { note: 'Be brief.', 'limit.atOnce': '2' }, at: NOW } },
+    })
     await $.session.start(START)
     await $.prompt.submit(PROMPT)
     stored.set(PROJECT, { plan: { 'limit.atOnce': '2' }, at: NOW })
@@ -232,7 +234,7 @@ describe('who this chat is', () => {
     expect([...stored.keys()].filter(key => key.startsWith('record:'))).toEqual([])
   })
 
-  test('a clear in a terminal takes the chat\'s own settings along and starts the counts over', async ($, on) => {
+  test("a clear in a terminal takes the chat's own settings along and starts the counts over", async ($, on) => {
     const { told, state, stored } = world(on, {
       store: { 'chat:s-here': { plan: { note: 'Only here.' }, at: NOW } },
       env: { CLAUDE_CODE_HOST_SESSION_ID: '' },
@@ -267,7 +269,7 @@ describe('who this chat is', () => {
     expect(stored.get('record:s-earlier')).toMatchObject({ stats: { starts: 2 } })
   })
 
-  test('records of long gone chats are cleared out, a used chat\'s own settings and projects stay', async ($, on) => {
+  test("records of long gone chats are cleared out, a used chat's own settings and projects stay", async ($, on) => {
     const old = NOW - 61 * 24 * 60 * 60 * 1000
     const { stored, clock } = world(on, {
       store: {

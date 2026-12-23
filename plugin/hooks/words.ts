@@ -230,6 +230,7 @@ const zh = {
   tSent: '已发给“{0}”。',
   tModel: '“{0}”从下一次请求起用 {1}。',
   tFilled: '命令已放进输入框。你按回车才会发送。',
+  tBoxNone: '没能放进输入框。请自己输入 {0}。',
   tBoxBusy: '输入框里已有内容，没有动它。请自己输入 {0}。',
   tCompact: '已排队：这一轮结束后压缩。',
   tClear: '已让它记录，写完就清空。',
@@ -498,6 +499,7 @@ const en: Record<keyof typeof zh, string> = {
   tSent: 'Sent to "{0}".',
   tModel: '"{0}" uses {1} from its next request.',
   tFilled: 'The command is in the message box. It is sent only when you press Return.',
+  tBoxNone: 'It could not be put in the message box. Type {0} yourself.',
   tBoxBusy: 'The message box already holds text, so it was left alone. Type {0} yourself.',
   tCompact: 'Queued: it compacts when this turn ends.',
   tClear: 'Asked it to record; it clears when that is written.',
@@ -653,8 +655,8 @@ export const wordsFor = (
     const most = value('limit.atOnce')
     lines.push(
       isZh
-        ? `要读很多文件时，同时启动${most ? `最多 ${most} 个` : '几个'}“${typeOf('finder')}”，只把结论带回来。`
-        : `When many files must be read, start ${most ? `up to ${most}` : 'several'} "${typeOf('finder')}" at once and bring back only findings.`,
+        ? `要读很多文件时，${most === '1' ? '启动一个' : `同时启动${most ? `最多 ${most} 个` : '几个'}`}“${typeOf('finder')}”，只把结论带回来。`
+        : `When many files must be read, start ${most === '1' ? `one "${typeOf('finder')}"` : `${most ? `up to ${most}` : 'several'} "${typeOf('finder')}" at once`} and bring back only findings.`,
     )
   }
   if (on.includes('debate') && has.has('thinker-a') && has.has('thinker-b'))

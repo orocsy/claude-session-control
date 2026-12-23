@@ -58,7 +58,7 @@ export const world = (
     isBoxHidden: false,
     /** What happens in a member before its start has answered. */
     onSpawn: undefined as ((id: string) => Promise<unknown>) | undefined,
-   
+
     resolved: 'claude-opus-5-6',
   }
 
@@ -208,7 +208,8 @@ export const world = (
       .map(row => row.message.content.map(block => ('text' in block ? String(block.text) : '')).join(''))
 
   return {
-    agents, files,
+    agents,
+    files,
     calls,
     clock,
     state,

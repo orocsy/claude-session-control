@@ -481,9 +481,10 @@ export async function fillBox($: EngineInterface, command: string): Promise<void
   // Where the box cannot be read it looks empty, so the command is put in beside
   // whatever is there and never over it.
   const box = await $.prompt.read()
-  const isFilled = box.text.trim() === '' && (await $.prompt.fill({ text: command, mode: 'insert' })).isFilled
-  const lang = await getLang($)
-  await setView($, { toast: isFilled ? say(lang, 'tFilled') : say(lang, 'tBoxBusy', command) })
+  const isBusy = box.text.trim() !== ''
+  const isFilled = !isBusy && (await $.prompt.fill({ text: command, mode: 'insert' })).isFilled
+  const word = isFilled ? 'tFilled' : isBusy ? 'tBoxBusy' : 'tBoxNone'
+  await setView($, { toast: say(await getLang($), word, command) })
 }
 
 // ---- moving around ------------------------------------------------------

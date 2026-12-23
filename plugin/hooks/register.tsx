@@ -106,7 +106,11 @@ type Flight = { type: string; id: string | null | undefined }
 type Places = { flights: Set<Flight>; known: Set<string> }
 
 /** How many run now, with the starts that are on their way and may or may not be listed yet. */
-const countRunning = async ($: EngineInterface, places: Places, resumed: string | undefined): Promise<number> => {
+const countRunning = async (
+  $: EngineInterface,
+  places: Places,
+  resumed: string | undefined,
+): Promise<number> => {
   const flights = [...places.flights]
   const running = (await $.agent.list()).filter(one => isLive(one.status) && one.id !== resumed)
   // With nothing on its way, whatever is listed was let through before.
@@ -189,7 +193,8 @@ export const register: Register = on => {
 
       const run = await next(e)
       const { agentId } = run
-      if (agentId !== undefined && isReadRole(await layersNow($), e.subagentType)) await holdReader($, agentId)
+      if (agentId !== undefined && isReadRole(await layersNow($), e.subagentType))
+        await holdReader($, agentId)
 
       return run
     }

@@ -49,7 +49,10 @@ export async function changeLayer(
     const at = await $.clock.now()
     const { isSet } = await $.store.set(key, { plan, at }, { ifVersion: held.version })
     if (isSet)
-      return { before, after: Object.fromEntries(Object.keys(before).map(name => [name, plan[name] ?? null])) }
+      return {
+        before,
+        after: Object.fromEntries(Object.keys(before).map(name => [name, plan[name] ?? null])),
+      }
   }
   throw new Error('another chat kept changing the same strategy')
 }

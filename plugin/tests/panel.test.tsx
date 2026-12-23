@@ -242,7 +242,13 @@ test('a review counts also when the reviewer begins before its start has answere
   state.onSpawn = id => $.turn.start({ turnId: id, text: '', agentId: id })
   const type = 'session-control:reviewer'
   const { agentId = '' } = await $.agent.spawn({ ...BUILDER, subagentType: type })
-  await $.agent.report({ agentId, subagentType: type, provider: BUILDER.provider, status: 'completed', text: 'ok' })
+  await $.agent.report({
+    agentId,
+    subagentType: type,
+    provider: BUILDER.provider,
+    status: 'completed',
+    text: 'ok',
+  })
   const ui = await $.ui.mount({ ...PANE(), surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /files: 1; reviewed afterwards: 1/ })).toBeDefined()
   await ui.unmount()
