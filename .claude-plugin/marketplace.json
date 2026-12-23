@@ -1,6 +1,7 @@
 {
   "name": "claude-session-control",
   "owner": { "name": "orocsy" },
+  "description": "See and steer the sub-agents of your Claude Code chats.",
   "plugins": [
     {
       "name": "session-control",

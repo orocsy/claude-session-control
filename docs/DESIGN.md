@@ -15,7 +15,7 @@ Phases 1 and 2 are built: the plugin is in [`plugin/`](../plugin). The controls 
 9. **强制和嘱咐分开标。** 插件能拦住或改掉一次启动，但不能逼会话去派人。模型和人数上限是强制；先后顺序、到量清空只是嘱咐，面板用计数告诉你照没照做。
 10. **换主会话的模型。** 面板不会换，只告诉你应用的菜单在哪，由你自己换。
 11. 一共两个屏幕加一张确认单。四个取舍已定，写在文末。
-12. **验证过了。** 24 Dec 2026 用一个试验插件在桌面应用的测试会话里实测：定模型、限人数和层数、停止、发消息、中途换模型、嘱咐、压缩都有效。还没试的写在 Phase 0。
+12. **做好了，也实测过。** 第 1、2 期已写成插件。24 Dec 2026 在桌面应用的两个测试会话里实测：定模型、限人数和层数、只读、停止、发消息、中途换模型、提醒检查、压缩、先记录再清空、两个会话共用一份策略，都有效。还没试的写在 Phase 1 and 2。
 
 ## The seven answers
 
@@ -82,28 +82,28 @@ In Claude Code's own storage for the plugin, not in the repository: one entry pe
 
 ## How each control takes effect
 
-Tried on 24 Dec 2026 in one chat of the desktop app, Claude Code 2.1.355. **Works** = seen working there. † = read only in the plugin's type file, not in the public docs, so it may change.
+Tried on 24 Dec 2026 in the desktop app, Claude Code 2.1.355: first with a throwaway plugin, then with the finished one in two chats of one project. **Works** = seen working there. † = read only in the plugin's type file, not in the public docs, so it may change.
 
 | Control | How | When | Tried | Limit |
 |---|---|---|---|---|
 | Role model | `agent.spawn` rewrites the start | next start | Works: asked Opus, ran on the role's Haiku | running members keep theirs |
 | Everyone else | same, built-in types only | next start | Works | forks keep the main chat's model |
-| Role effort, tools | role registered for the chat † | next start | Works: low effort sent; a read-only role had no shell | read-only means no commands |
+| Role effort, tools | role registered for the chat † | next start; a new role from the chat's next turn | Works: low effort sent; a read-only member could run `ls`, and its `touch` was refused | what a command may do is Claude Code's own judgement; a running member keeps what it started with |
 | Role context limit | same † | while it runs | Works: with 100k set, it compacted itself three times; the last counts seen before each were 66k, 55k and 61k | 100k is the lowest value; it compacts before the number, not at it |
-| At once, depth | `agent.spawn` refuses with a reason | next start | Works, also for three starts in one message; the chat read the reason | |
+| At once, depth | `agent.spawn` refuses with a reason | next start | Works, also for three starts in one message; the chat read the reason. A chat's own exception (1 instead of 2) held too | |
 | The check itself fails | the start is refused, and the reason says how to go on | next start | Works | if the plugin is not loaded, nothing is checked |
-| Your note, Remind | a note added to the running chat † | next request | Works; it arrives as "from the plugin, not from the user" | asked only |
-| Ways | a section in the chat's instructions † | a new chat, or after compacting | Works; not seen before compacting | asked only; may be blocked on a Team or Enterprise sign-in |
+| Ways, your own line | a note added to the chat †, again after compacting or a change | next request | Works; it arrives as "from the plugin, not from the user". A section in the chat's instructions was tried first and dropped: a running chat did not see it before compacting | asked only |
+| Remind | a prompt from the plugin that says you pressed it | at once, or after the step under way | Works: the chat had the change reviewed, and the count went up | |
 | Stop a member | the stop tool † | at once | Works | finished work stays; the chat is told "stopped by Claude", so the panel adds a note that you did it |
 | Message a member | `$.session.send` | its next step | Works: it did what the message asked | waits until the command it is running ends; it may not follow, or not say who asked |
 | A member's model | `turn.step` † | its next request | Works | its cache starts over (57k tokens written again in the trial) |
 | Main chat model, effort | the app's own menus (Cmd+Shift+I, Cmd+Shift+E) | when you pick there | Not needed | the panel never switches; new chats may start with it too |
 | Compact | the plugin runs `/compact` | between turns | Works; the direct call † is refused in the desktop app | detail is lost |
-| Record, then clear | the chat is asked to clear itself | between turns | Not tried | asked only; a clear stops background work |
+| Record, then clear | the chat is asked to write a handoff and clear itself; the next conversation is told where to read on | between turns | Works, by the button and at the context limit (asked at 109k with 100k set) | asked only; a clear stops background work |
 | Put a command in the message box | `$.prompt.fill` | at once | Works | you press Enter |
-| Another chat's strategy | the file its plugin reads | its next start | Works: the file was changed from a different chat | no member actions from outside |
+| Another chat's strategy | the stored strategy its plugin reads | its next start | Works: set and undone from a different chat | no member actions from outside |
 | Open another chat beside this one | the app's own split-view tool † | at once | Partly: the app answered, but that chat was already on screen | the app may ask you first |
-| Workflow members | `agent.spawn` may change model and prompt † | next start | Not tried | show only for now; the app's Background tasks pane can stop a workflow |
+| Workflow members | `agent.spawn` may change model and prompt † | next start | Not tried | counted only, except that a read-only role stays read-only; the app's Background tasks pane can stop a workflow |
 | Plan limits | none | | | show only |
 
 **The member list forgets.** Claude Code drops finished members from its list after a while, so the panel keeps its own record of names, models and results.
@@ -111,7 +111,7 @@ Tried on 24 Dec 2026 in one chat of the desktop app, Claude Code 2.1.355. **Work
 ## Tech
 
 - One plugin, installed for the user so every local chat loads it. No server, no database, no model calls.
-- Data: small JSON files and Claude Code's own per-session files. Names and numbers only: never message text, keys, or another chat's task text.
+- Data: Claude Code's own storage for the plugin, and its per-session files, which are only read. Names and numbers only: never message text, keys, or another chat's task text.
 
 ## Rejected
 
@@ -126,8 +126,9 @@ Tried on 24 Dec 2026 in one chat of the desktop app, Claude Code 2.1.355. **Work
 - **0. Proof**: done on 24 Dec 2026, except the parts below. A throwaway plugin ran in one test chat. Every control tried works; two had to be done another way (compacting, and the "everyone else" rule).
   - The pane works by hand in the desktop app: the user used its select, input, buttons and large view, and each press reached the plugin. The Stop button itself was not pressed by hand; the same call, made by the plugin, stopped a member.
   - Not tried: opening a chat that is not on screen, "record, then clear", workflow members, the terminal and VS Code.
-- **1. See and set**: both screens, the sheet, undo, the strategy enforced, starts logged.
-- **2. Act here**: member actions, context actions, counts, Remind.
+- **1. See and set**, **2. Act here**: done on 24 Dec 2026, in [`plugin/`](../plugin). Every action was run in the desktop app through the plugin's own code, and the panel is tested on the desktop, terminal and VS Code element sets.
+  - Changed from the plan: the ways are told by a note, not by a section in the chat's instructions; read-only roles may run reading commands; two thinkers have no shared file, the chat passes their answers on; undo leaves alone what another chat changed since.
+  - Not tried live: opening a chat that is not on screen, workflow members, a real terminal or VS Code window.
 - **3. Later**: acting on another chat from the large view, once orders are proven and a month passes with no wrong-chat mistake; workflows as a way; the strategy in the repository for cloud chats; export for Managed Agents.
 
 ## Decided
