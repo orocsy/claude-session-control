@@ -1,6 +1,6 @@
 # Claude session control: design, version 2
 
-Draft. Nothing is built. The [mockup](mockup.html) uses made-up data.
+Draft. The product is not built. The controls were tried with a throwaway plugin on 24 Dec 2026 (see Phase 0). The [mockup](mockup.html) uses made-up data.
 
 ## 中文摘要（先读这里）
 
@@ -14,7 +14,8 @@ Draft. Nothing is built. The [mockup](mockup.html) uses made-up data.
 8. **云端呢？** 这一版不做，以后可以把同一份策略导出过去。Managed Agents 要 API key，另外收费，也管不到这台电脑上的会话。
 9. **强制和嘱咐分开标。** 插件能拦住或改掉一次启动，但不能逼会话去派人。模型和人数上限是强制；先后顺序、到量清空只是嘱咐，面板用计数告诉你照没照做。
 10. **换主会话的模型。** 面板不会换，只告诉你应用的菜单在哪，由你自己换。
-11. 一共两个屏幕加一张确认单。动工前先做半天验证。文末 4 个问题，回 A 或 B 就行。
+11. 一共两个屏幕加一张确认单。四个取舍已定，写在文末。
+12. **验证过了。** 24 Dec 2026 用一个试验插件在桌面应用的测试会话里实测：定模型、限人数和层数、停止、发消息、中途换模型、嘱咐、压缩都有效。还没试的写在 Phase 0。
 
 ## The seven answers
 
@@ -48,11 +49,11 @@ A plugin can refuse or change a start. It cannot make one happen. So each way ha
 | Search in parallel | sub-agents `finder` | model, read-only, how many at once | when to split up |
 | Two models discuss | two sub-agents, one shared file | which two models | when, and how many rounds |
 
-**Roles** belong to the project: name, what it does, model, effort, what it may do, context limit. "Read only" cannot run commands, so no tests; with "run commands", not changing files is only asked.
+**Roles** belong to the project: name, what it does, model, effort, what it may do, context limit (100k at least). "Read only" cannot run commands, so no tests; with "run commands", not changing files is only asked.
 
-**Everyone else.** Most starts name no role. One row sets their model, empty at first. They are logged, not refused.
+**Everyone else.** Most starts name no role. One row sets their model, empty at first. It covers only Claude Code's built-in types. An agent that you or another plugin wrote keeps its own model unless you make it a role: in the trial, a row without this rule moved a hand-written Opus agent to Haiku. Starts are logged, not refused.
 
-**Limits**, enforced: how many at once (default 64), how deep (default 3). Asked: at what size the chat records and clears itself; Claude Code's own compaction stays as the safety net.
+**Limits**, enforced: how many at once, how deep. A project with a strategy starts at 4 at once and 1 deep; without one, Claude Code's default applies (64 and 3). Asked: at what size the chat records and clears itself; Claude Code's own compaction stays as the safety net.
 
 **If the chat ignores it.** A refused start returns with the reason. If the chat names another model, the strategy wins and the log says "asked Opus, got Sonnet". For the asked part the pane shows counts ("files changed 3 times, 2 reviewed") and a Remind button.
 
@@ -77,22 +78,31 @@ One file per project, in the plugin's own data folder, not the repository. A cha
 
 ## How each control takes effect
 
-Expected, not yet run; phase 0 proves it. † = read only in the plugin's type file, not in the public docs.
+Tried on 24 Dec 2026 in one chat of the desktop app, Claude Code 2.1.355. **Works** = seen working there. † = read only in the plugin's type file, not in the public docs, so it may change.
 
-| Control | How | When | Limit |
-|---|---|---|---|
-| Role model; everyone else | `agent.spawn` rewrites the start | next start | running members keep theirs; forks ignore it |
-| Role effort, tools, context limit | role registered for the chat † | next start | read-only means no commands |
-| At once, depth, no role | `agent.spawn` refuses with a reason | next start | if the check fails, the start is refused and the reason says how to turn it off; if the plugin is not loaded, nothing is |
-| Ways, your note | a note added to the running chat †; in a new chat's instructions † | next request | asked only; may be blocked on a Team or Enterprise sign-in |
-| Stop a member | the stop tool † | at once | finished work stays |
-| Message a member | `$.session.send` | its next step | it may not follow |
-| A member's model | `turn.step` † | its next request | its cache starts over |
-| Main chat model, effort | the app's own menus (Cmd+Shift+I, Cmd+Shift+E) | when you pick there | the panel never switches; new chats may start with it too |
-| Compact; record, then clear | plugin †; the chat is asked to clear itself | between turns | asked only; a clear stops background work |
-| Another chat's strategy | the file its plugin reads | its next start | no member actions from outside |
-| Open another chat | you click it in the app's list | at once | no link to an open chat is documented |
-| Workflow members, plan limits | none | | show only; the app's Background tasks pane can stop a workflow |
+| Control | How | When | Tried | Limit |
+|---|---|---|---|---|
+| Role model | `agent.spawn` rewrites the start | next start | Works: asked Opus, ran on the role's Haiku | running members keep theirs |
+| Everyone else | same, built-in types only | next start | Works | forks keep the main chat's model |
+| Role effort, tools | role registered for the chat † | next start | Works: low effort sent; a read-only role had no shell | read-only means no commands |
+| Role context limit | same † | while it runs | Works: with 100k set, it compacted itself three times; the last counts seen before each were 66k, 55k and 61k | 100k is the lowest value; it compacts before the number, not at it |
+| At once, depth | `agent.spawn` refuses with a reason | next start | Works, also for three starts in one message; the chat read the reason | |
+| The check itself fails | the start is refused, and the reason says how to go on | next start | Works | if the plugin is not loaded, nothing is checked |
+| Your note, Remind | a note added to the running chat † | next request | Works; it arrives as "from the plugin, not from the user" | asked only |
+| Ways | a section in the chat's instructions † | a new chat, or after compacting | Works; not seen before compacting | asked only; may be blocked on a Team or Enterprise sign-in |
+| Stop a member | the stop tool † | at once | Works | finished work stays; the chat is told "stopped by Claude", so the panel adds a note that you did it |
+| Message a member | `$.session.send` | its next step | Works: it did what the message asked | it may not follow, or not say who asked |
+| A member's model | `turn.step` † | its next request | Works | its cache starts over (57k tokens written again in the trial) |
+| Main chat model, effort | the app's own menus (Cmd+Shift+I, Cmd+Shift+E) | when you pick there | Not needed | the panel never switches; new chats may start with it too |
+| Compact | the plugin runs `/compact` | between turns | Works; the direct call † is refused in the desktop app | detail is lost |
+| Record, then clear | the chat is asked to clear itself | between turns | Not tried | asked only; a clear stops background work |
+| Put a command in the message box | `$.prompt.fill` | at once | Works | you press Enter |
+| Another chat's strategy | the file its plugin reads | its next start | Works: the file was changed from a different chat | no member actions from outside |
+| Open another chat beside this one | the app's own split-view tool † | at once | Partly: the app answered, but that chat was already on screen | the app may ask you first |
+| Workflow members | `agent.spawn` may change model and prompt † | next start | Not tried | show only for now; the app's Background tasks pane can stop a workflow |
+| Plan limits | none | | | show only |
+
+**The member list forgets.** Claude Code drops finished members from its list after a while, so the panel keeps its own record of names, models and results.
 
 ## Tech
 
@@ -109,20 +119,22 @@ Expected, not yet run; phase 0 proves it. † = read only in the plugin's type f
 
 ## Phases
 
-- **0. Proof** (half a day, one test chat): the pane draws selects, inputs and the large view; `agent.spawn` rewrites and refuses, and the reason reaches the chat; a failing plugin refuses; a registered role's effort, tools and context limit hold; the note reaches a running chat; the member list is complete; stop, message and model change work; whether the pane may use the app's split-view tool to open another chat.
+- **0. Proof**: done on 24 Dec 2026, except the parts below. A throwaway plugin ran in one test chat. Every control tried works; two had to be done another way (compacting, and the "everyone else" rule).
+  - The pane opens in the desktop app. Its select, input, buttons and large view pass the plugin test kit; pressing them by hand is still to do.
+  - Not tried: opening a chat that is not on screen, "record, then clear", workflow members, the terminal and VS Code.
 - **1. See and set**: both screens, the sheet, undo, the strategy enforced, starts logged.
 - **2. Act here**: member actions, context actions, counts, Remind.
 - **3. Later**: acting on another chat from the large view, once orders are proven and a month passes with no wrong-chat mistake; workflows as a way; the strategy in the repository for cloud chats; export for Managed Agents.
 
-## Questions for you
+## Decided
 
-Answer A or B. A is recommended.
+Answered by the user on 24 Dec 2026.
 
-1. Stop a member of another chat from the large view? **A**: not at first; you open that chat and stop it there. **B**: from the start.
-   在大视图里直接停别的会话的成员？**A**：先不做，自己点开那个会话再停。**B**：一开始就做。
-2. The chat itself names a model for a role. **A**: the strategy wins, and it is logged. **B**: the chat's choice wins.
-   会话自己给某个角色点了别的模型。**A**：以策略为准，并记一笔。**B**：以会话为准。
-3. A chat skipped the review. **A**: show the count and a Remind button. **B**: the plugin reminds it by itself.
-   会话跳过了检查。**A**：显示计数，等你点“提醒”。**B**：插件自己提醒。
-4. First limits for a project with a strategy. **A**: 4 at once, 1 deep. **B**: Claude Code's default.
-   写了策略的项目，起步上限。**A**：同时 4 个、只 1 层。**B**：用 Claude Code 的默认（64 个、3 层）。
+1. **Stopping a member of another chat from the large view**: not at first; you open that chat and stop it there.
+   在大视图里停别的会话的成员：先不做，自己点开那个会话再停。
+2. **The chat names another model for a role**: the strategy wins, and it is logged.
+   会话自己给角色点了别的模型：以策略为准，并记一笔。
+3. **A chat skipped the review**: the pane shows the count and a Remind button; nothing is sent by itself.
+   会话跳过了检查：显示计数，等你点“提醒”。
+4. **First limits for a project with a strategy**: 4 at once, 1 deep.
+   写了策略的项目，起步上限：同时 4 个、只 1 层。
