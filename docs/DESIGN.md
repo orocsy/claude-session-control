@@ -91,7 +91,7 @@ Tried on 24 Dec 2026 in one chat of the desktop app, Claude Code 2.1.355. **Work
 | Your note, Remind | a note added to the running chat † | next request | Works; it arrives as "from the plugin, not from the user" | asked only |
 | Ways | a section in the chat's instructions † | a new chat, or after compacting | Works; not seen before compacting | asked only; may be blocked on a Team or Enterprise sign-in |
 | Stop a member | the stop tool † | at once | Works | finished work stays; the chat is told "stopped by Claude", so the panel adds a note that you did it |
-| Message a member | `$.session.send` | its next step | Works: it did what the message asked | it may not follow, or not say who asked |
+| Message a member | `$.session.send` | its next step | Works: it did what the message asked | waits until the command it is running ends; it may not follow, or not say who asked |
 | A member's model | `turn.step` † | its next request | Works | its cache starts over (57k tokens written again in the trial) |
 | Main chat model, effort | the app's own menus (Cmd+Shift+I, Cmd+Shift+E) | when you pick there | Not needed | the panel never switches; new chats may start with it too |
 | Compact | the plugin runs `/compact` | between turns | Works; the direct call † is refused in the desktop app | detail is lost |
@@ -120,7 +120,7 @@ Tried on 24 Dec 2026 in one chat of the desktop app, Claude Code 2.1.355. **Work
 ## Phases
 
 - **0. Proof**: done on 24 Dec 2026, except the parts below. A throwaway plugin ran in one test chat. Every control tried works; two had to be done another way (compacting, and the "everyone else" rule).
-  - The pane opens in the desktop app. Its select, input, buttons and large view pass the plugin test kit; pressing them by hand is still to do.
+  - The pane works by hand in the desktop app: the user used its select, input, buttons and large view, and each press reached the plugin. The Stop button itself was not pressed by hand; the same call, made by the plugin, stopped a member.
   - Not tried: opening a chat that is not on screen, "record, then clear", workflow members, the terminal and VS Code.
 - **1. See and set**: both screens, the sheet, undo, the strategy enforced, starts logged.
 - **2. Act here**: member actions, context actions, counts, Remind.
