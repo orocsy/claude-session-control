@@ -5,7 +5,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { ChatRecord, ChatRow, Me } from '../types'
-import type { Layers, Pending } from './plan'
+import type { Layers, Pending, Plan } from './plan'
 import { applyTo, cleanPlan } from './plan'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -34,15 +34,22 @@ export async function readLayers($: EngineInterface, project: string, chat: stri
 
 /**
  * Lays the changes over the layer as it stands now, so two chats that change
- * different values at the same time both keep theirs. Answers what stood there.
+ * different values at the same time both keep theirs. Answers what stood there
+ * and what stands there now.
  */
-export async function changeLayer($: EngineInterface, key: string, pending: Pending): Promise<Pending> {
+export async function changeLayer(
+  $: EngineInterface,
+  key: string,
+  change: (plan: Plan) => Pending,
+): Promise<{ before: Pending; after: Pending }> {
   for (let n = 0; n < TRIES; n += 1) {
     const held = await $.store.get(key, { isVersioned: true })
-    const { plan, before } = applyTo(planOf(held.value), pending)
+    const old = planOf(held.value)
+    const { plan, before } = applyTo(old, change(old))
     const at = await $.clock.now()
     const { isSet } = await $.store.set(key, { plan, at }, { ifVersion: held.version })
-    if (isSet) return before
+    if (isSet)
+      return { before, after: Object.fromEntries(Object.keys(before).map(name => [name, plan[name] ?? null])) }
   }
   throw new Error('another chat kept changing the same strategy')
 }
@@ -132,10 +139,16 @@ export async function readSetup(
   return { agents: await agentFiles($, `${root}/.claude/agents`), workflows }
 }
 
+/** A `claude` run started by a command of a chat inherits that chat's id, and is not that chat. */
+async function isInside($: EngineInterface): Promise<boolean> {
+  return Boolean(await $.env.get('CLAUDE_CODE_CHILD_SESSION'))
+}
+
 export async function whoAmI($: EngineInterface): Promise<Me> {
   const sessionId = await $.session.id()
   // The desktop app's id outlives a clear, so the chat keeps its exceptions.
-  const chat = (await $.env.get('CLAUDE_CODE_HOST_SESSION_ID')) || sessionId
+  const host = (await isInside($)) ? '' : await $.env.get('CLAUDE_CODE_HOST_SESSION_ID')
+  const chat = host || sessionId
   const root = await $.session.root()
   const project = await projectAt($, root)
   let title = ''
@@ -174,9 +187,9 @@ const recordOf = (value: unknown): ChatRecord | null =>
     ? (value as unknown as ChatRecord)
     : null
 
-/** A `claude -p` run started inside a chat carries that chat's id; it leaves no record in its name. */
 export async function writeRecord($: EngineInterface, chat: string, record: ChatRecord): Promise<void> {
-  if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) === 'sdk-cli') return
+  // A run without a person in it is no chat to list.
+  if ((await isInside($)) || (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) === 'sdk-cli') return
   await $.store.set(recordKey(chat), record)
 }
 
@@ -244,6 +257,16 @@ export async function takeClearing($: EngineInterface, chat: string, sessionId: 
   return typeof asked.at === 'number' && (await $.clock.now()) - asked.at < DAY
 }
 
+/** In a terminal a clear changes the id a chat is stored under; what is only this chat's goes along. */
+export async function carryOver($: EngineInterface, from: string, to: string): Promise<void> {
+  if (from === to) return
+  for (const keyOf of [chatKey, clearingKey]) {
+    const held = await $.store.get(keyOf(from))
+    if (held !== undefined && (await $.store.get(keyOf(to))) === undefined) await $.store.set(keyOf(to), held)
+  }
+  await $.store.delete(clearingKey(from))
+}
+
 /** What long gone chats left. A chat still in use keeps its exceptions; project strategies stay. */
 export async function prune($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
@@ -255,6 +278,7 @@ export async function prune($: EngineInterface): Promise<void> {
   for (const key of await $.store.keys()) {
     const isChat = key.startsWith('chat:')
     if (!isChat && !key.startsWith('record:') && !key.startsWith('clearing:')) continue
+    if (now - (await seen(key)) <= KEEP) continue
     const { version } = await $.store.get(key, { isVersioned: true })
     const at = Math.max(await seen(key), isChat ? await seen(recordKey(key.slice('chat:'.length))) : 0)
     if (now - at > KEEP) await $.store.delete(key, { ifVersion: version })

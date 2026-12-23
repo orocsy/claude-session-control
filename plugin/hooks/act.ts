@@ -2,8 +2,9 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import type { Member, Sheet, View } from '../types'
+import type { Member, Sheet, Undo, View } from '../types'
 import {
+  carryOver,
   changeLayer,
   chatKey,
   markClearing,
@@ -16,7 +17,7 @@ import {
   writeRecord,
 } from './data'
 import type { Layers, Pending, Scope } from './plan'
-import { changes, inForce, isEmpty, toTokens } from './plan'
+import { changes, inForce, isEmpty, toTokens, undoing } from './plan'
 import { syncRoles, typeOf } from './roles'
 import {
   NO_STATS,
@@ -29,10 +30,8 @@ import {
   getMe,
   getMembers,
   getOthers,
-  getPending,
   getStats,
   getTold,
-  getUndo,
   getView,
   setChats,
   setIsRoomAsked,
@@ -43,6 +42,7 @@ import {
   setMembers,
   setOthers,
   setPending,
+  setReaders,
   setSetup,
   setStats,
   setSwaps,
@@ -50,6 +50,7 @@ import {
   setUndo,
   setView,
 } from './state'
+import { PREFIX } from './guard'
 import type { Lang, Word } from './words'
 import { modelName, planText, roleName, say, wordsFor } from './words'
 
@@ -99,18 +100,33 @@ export async function wordsNow($: EngineInterface): Promise<string> {
   return wordsFor(await getLang($), await getLayers($), typeOf(me?.files ?? []))
 }
 
+// Claude Code offers a newly registered role from the next turn on.
+const LATER = '\n\nIf one of these roles cannot be started yet, it can be from your next turn on.'
+
 /** Gives the chat the strategy's words when they are not the ones it was given last. */
 export async function tell($: EngineInterface): Promise<void> {
   const words = await wordsNow($)
-  const before = await getTold($)
+  let before = ''
+  // Claimed in one step, so two events at the same moment do not say it twice.
+  await setTold($, now => {
+    before = now
+
+    return words
+  })
   if (words === before) return
   const text =
     words === ''
-      ? 'The team strategy for this chat was switched off. Build your team your own way again.'
-      : `The person set this team strategy for this chat in the session control panel${before === '' ? '' : ' (it replaces the one before)'}. It applies until it changes:\n\n${words}`
-  const answer = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
-  if ('deny' in answer && answer.deny !== undefined) return
-  await setTold($, () => words)
+      ? isEmpty(await getLayers($))
+        ? 'The team strategy for this chat was switched off. Build your team your own way again.'
+        : 'The person took back the instructions of the team strategy for this chat. Its limits still hold.'
+      : `The person set this team strategy for this chat in the session control panel${before === '' ? '' : ' (it replaces the one before)'}. It applies until it changes:\n\n${words}${words.includes(PREFIX) ? LATER : ''}`
+  try {
+    const answer = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+    if ('deny' in answer && answer.deny !== undefined) await setTold($, () => before)
+  } catch (error) {
+    await setTold($, () => before)
+    throw error
+  }
 }
 
 /** Brings the member list in line with Claude Code's own, which forgets the finished ones. */
@@ -154,17 +170,29 @@ export async function leaveRecord($: EngineInterface): Promise<void> {
   })
 }
 
+let ended: { sessionId: string; reason: string } | null = null
+
+/** How the conversation before this one ended, for the next look at who this chat is. */
+export const noteEnd = (sessionId: string, reason: string): void => {
+  ended = { sessionId, reason }
+}
+
 /** Finds out who this chat is. After a clear it is a new conversation, and the counts start over. */
 export async function identify($: EngineInterface): Promise<void> {
   const before = await getMe($)
   const now = await whoAmI($)
   await setMe($, () => now)
   if (before === null || before.sessionId === now.sessionId) return
+  await setSwaps($, () => ({}))
+  const how = ended?.sessionId === before.sessionId ? ended.reason : ''
+  // Another conversation was opened here: Claude Code brings its own values back.
+  if (how === 'resume') return
+  if (how === 'clear') await carryOver($, before.chat, now.chat)
   await setTold($, () => '')
   await setIsRoomAsked($, () => false)
   await setMembers($, () => [])
   await setStats($, () => NO_STATS)
-  await setSwaps($, () => ({}))
+  await setReaders($, () => [])
 }
 
 /** After a clear the panel asked for, the new conversation is told where its progress is. */
@@ -179,7 +207,7 @@ export async function pickUp($: EngineInterface): Promise<void> {
       content: [
         {
           type: 'text',
-          text: 'This chat was cleared after it was asked to record its progress. Before anything else, read the handoff file: the one your instructions name, or else `.claude/handoff.md` in the project if it is there.',
+          text: 'This chat was cleared after it was asked to record its progress. If what comes next continues that work, read the handoff file first: the one your instructions name, or else `.claude/handoff.md` in the project if it is there.',
         },
       ],
     },
@@ -201,7 +229,7 @@ export async function target($: EngineInterface): Promise<Target> {
 }
 
 export async function shownLayers($: EngineInterface): Promise<Layers> {
-  return (await getView($)).viewed === null ? getLayers($) : getOthers($)
+  return (await target($)).isHere ? getLayers($) : getOthers($)
 }
 
 /** One change on the strategy screen, kept aside until it is applied. */
@@ -218,7 +246,8 @@ async function afterChange($: EngineInterface): Promise<void> {
   const me = await getMe($)
   const layers = await refreshLayers($)
   await syncRoles($, await getLang($), layers, me?.files ?? [])
-  await tell($)
+  // The chat reads the new words with its next request, so changes made one after
+  // another reach it as one.
   const at = await target($)
   if (!at.isHere) {
     const fresh = await readLayers($, at.project, at.chat)
@@ -228,25 +257,55 @@ async function afterChange($: EngineInterface): Promise<void> {
 
 export async function apply($: EngineInterface): Promise<void> {
   const lang = await getLang($)
-  const pending = await getPending($)
+  let pending: Pending = {}
+  // Taken in one step, so a second press finds nothing left to apply.
+  await setPending($, now => {
+    pending = now
+
+    return {}
+  })
+  if (Object.keys(pending).length === 0) return
   const { scope } = await getView($)
   const at = await target($)
   const count = changes(await shownLayers($), pending, scope).length
   const key = scope === 'project' ? projectKey(at.project) : chatKey(at.chat)
-  const before = await changeLayer($, key, pending)
-  await setPending($, () => ({}))
-  await setUndo($, () => ({ scope, key, before: { ...before }, owner: at.chat }))
+  try {
+    const { before, after } = await changeLayer($, key, () => pending)
+    await setUndo($, () => ({ scope, key, before: { ...before }, after: { ...after }, owner: at.chat }))
+  } catch (error) {
+    await setPending($, now => ({ ...pending, ...now }))
+    throw error
+  }
   await setView($, { sheet: null, editing: null, toast: say(lang, 'tApplied') })
   await note($, 'ePlan', String(count), say(lang, scope === 'project' ? 'scopeProject' : 'scopeChat'))
   await afterChange($)
 }
 
 export async function takeBack($: EngineInterface): Promise<void> {
-  const last = await getUndo($)
+  let last: Undo | null = null
+  await setUndo($, now => {
+    last = now
+
+    return null
+  })
+  try {
+    await putBack($, last)
+  } catch (error) {
+    await setUndo($, now => now ?? last)
+    throw error
+  }
+}
+
+async function putBack($: EngineInterface, last: Undo | null): Promise<void> {
   if (last === null) return
-  await changeLayer($, last.key, last.before)
-  await setUndo($, () => null)
-  await setView($, { toast: say(await getLang($), 'tUndone') })
+  let left = 0
+  await changeLayer($, last.key, plan => {
+    const pending = undoing(plan, last.before, last.after)
+    left = Object.keys(last.before).length - Object.keys(pending).length
+
+    return pending
+  })
+  await setView($, { toast: say(await getLang($), left === 0 ? 'tUndone' : 'tUndonePart') })
   await note($, 'eUndo')
   await afterChange($)
 }
@@ -264,9 +323,20 @@ async function finish($: EngineInterface, word: Word, ...args: string[]): Promis
   await setView($, { sheet: null, toast: say(await getLang($), word, ...args) })
 }
 
+async function isThere($: EngineInterface, id: string): Promise<boolean> {
+  return (await $.agent.list()).some(one => one.id === id && isLive(one.status))
+}
+
 export async function stopMember($: EngineInterface, id: string): Promise<void> {
   const found = await findMember($, id)
   if (found === null) return
+  if (!(await isThere($, id))) {
+    // It ended by itself, or a first press already stopped it.
+    await reconcile($)
+    await finish($, 'tEnded', found.name)
+
+    return
+  }
   const what = found.member.label ? `${found.name} ("${found.member.label}")` : found.name
   // Said ahead of the stop: the notice of it can start the chat's next turn at once.
   await $.session.append({
@@ -282,6 +352,12 @@ export async function stopMember($: EngineInterface, id: string): Promise<void> 
   })
   const ran = await $.tool.call({ tool: 'TaskStop', task_id: id })
   if (ran.deny !== undefined || ran.isError === true) {
+    if (!(await isThere($, id))) {
+      await reconcile($)
+      await finish($, 'tEnded', found.name)
+
+      return
+    }
     await $.session.append({
       message: {
         type: 'user',
@@ -299,22 +375,25 @@ export async function stopMember($: EngineInterface, id: string): Promise<void> 
   await reconcile($)
 }
 
-export async function messageMember($: EngineInterface, id: string, text: string): Promise<void> {
+/** Answers whether it was sent. When not, the sheet stays open with what was typed. */
+export async function messageMember($: EngineInterface, id: string, text: string): Promise<boolean> {
   const found = await findMember($, id)
-  if (found === null) return
+  if (found === null) return false
   if (text.trim() === '') {
     await setView($, { toast: say(await getLang($), 'tEmpty') })
 
-    return
+    return false
   }
   const sent = await $.session.send({ to: { agentId: id }, text: text.trim() })
   if (!sent.isDelivered) {
-    await finish($, 'tFailed', sent.reason)
+    await setView($, { toast: say(await getLang($), 'tFailed', sent.reason) })
 
-    return
+    return false
   }
   await note($, 'eMessage', found.name)
   await finish($, 'tSent', found.name)
+
+  return true
 }
 
 export async function moveMember($: EngineInterface, id: string, model: string): Promise<void> {
@@ -399,8 +478,10 @@ export async function watchRoom($: EngineInterface, tokens: number): Promise<voi
 }
 
 export async function fillBox($: EngineInterface, command: string): Promise<void> {
+  // Where the box cannot be read it looks empty, so the command is put in beside
+  // whatever is there and never over it.
   const box = await $.prompt.read()
-  const isFilled = box.text.trim() === '' && (await $.prompt.fill({ text: command })).isFilled
+  const isFilled = box.text.trim() === '' && (await $.prompt.fill({ text: command, mode: 'insert' })).isFilled
   const lang = await getLang($)
   await setView($, { toast: isFilled ? say(lang, 'tFilled') : say(lang, 'tBoxBusy', command) })
 }
@@ -422,6 +503,8 @@ export async function refreshChats($: EngineInterface): Promise<void> {
   await quietly(() => leaveRecord($))
   const rows = await readChats($, me?.chat ?? '')
   await setChats($, () => rows)
+  const { viewed } = await getView($)
+  if (viewed !== null && !rows.some(one => one.key === viewed)) await viewChat($, null)
 }
 
 export async function viewChat($: EngineInterface, key: string | null): Promise<void> {

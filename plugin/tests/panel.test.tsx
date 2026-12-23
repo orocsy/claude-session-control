@@ -2,6 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { CHAT, NOW, PANE, PROJECT, TEAM, world } from './world'
 
+const PROMPT = { text: 'go', wait: true, origin: { kind: 'composer' } } as const
 const START = { cwd: '/work/shop', surface: 'desktop', isInteractive: true } as const
 const BUILDER = {
   tool_use_id: 't1',
@@ -27,6 +28,8 @@ for (const surface of ['desktop', 'terminal', 'vscode'] as const) {
       expect(told()).toEqual([])
 
       await ui.press({ key: 'review' })
+      // Every chat of the project that runs now is named, without a look at the large view first.
+      expect(await ui.find({ type: 'Text', text: /This chat, Redo page/ })).toBeDefined()
       expect(await ui.find({ type: 'Text', text: /Add role "Finder"/ })).toBeDefined()
       expect(
         await ui.find({ type: 'Text', text: /At most how many at once: Default \(64\) → 4/ }),
@@ -34,10 +37,12 @@ for (const surface of ['desktop', 'terminal', 'vscode'] as const) {
       await ui.press({ key: 'go' })
       expect(stored.get(PROJECT)).toMatchObject({ plan: { 'way.search': 'on', 'limit.atOnce': '4' } })
       expect(of('register').map(role => role.name)).toEqual(['finder'])
+      await $.prompt.submit(PROMPT)
       expect(told()[0]).toContain('session-control:finder')
 
       await ui.press({ key: 'undo' })
       expect(stored.get(PROJECT)).toMatchObject({ plan: {} })
+      await $.prompt.submit(PROMPT)
       expect(told()[1]).toContain('switched off')
       await ui.unmount()
     })
@@ -110,6 +115,71 @@ test('a member moves to another model from its next request on', async ($, on) =
   await ui.unmount()
 })
 
+test('what was typed for one member never goes to another, and is kept when it could not be sent', async ($, on) => {
+  const { of, state } = world(on)
+  await $.session.start(START)
+  const first = (await $.agent.spawn(BUILDER)).agentId
+  const second = (await $.agent.spawn(BUILDER)).agentId
+  const ui = await $.ui.mount({ ...PANE(), surface: 'desktop' })
+  await ui.press({ key: `more-${first}` })
+  await ui.press({ key: `message-${first}` })
+  state.sendFailure = 'busy'
+  await ui.input({ key: `text-${first}`, text: 'for the first' })
+  expect(await ui.find({ key: `text-${first}` })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /That did not work: busy/ })).toBeDefined()
+  state.sendFailure = undefined
+  await ui.press({ key: 'cancel' })
+  await ui.press({ key: `more-${second}` })
+  await ui.press({ key: `message-${second}` })
+  await ui.press({ key: 'go' })
+  expect(of('send')).toEqual([])
+  await ui.press({ key: 'cancel' })
+  await ui.press({ key: `more-${first}` })
+  await ui.press({ key: `message-${first}` })
+  state.sendFailure = 'busy'
+  await ui.input({ key: `text-${first}`, text: 'for the first' })
+  state.sendFailure = undefined
+  await ui.press({ key: 'go' })
+  expect(of('send')).toEqual([{ what: 'send', to: first, text: 'for the first' }])
+  await ui.unmount()
+})
+
+test('stopping a member that has ended by itself says so and tells the chat nothing', async ($, on) => {
+  const { told, of, agents } = world(on)
+  await $.session.start(START)
+  const { agentId } = await $.agent.spawn(BUILDER)
+  const ui = await $.ui.mount({ ...PANE(), surface: 'desktop' })
+  await ui.press({ key: `stop-${agentId}` })
+  const [one] = agents
+  if (one !== undefined) one.status = 'completed'
+  await ui.press({ key: 'go' })
+  expect(of('tool')).toEqual([])
+  expect(told()).toEqual([])
+  expect(await ui.find({ type: 'Text', text: /has already ended/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('undo leaves alone what another chat changed since', async ($, on) => {
+  const { stored } = world(on, { store: { [PROJECT]: TEAM } })
+  await $.session.start(START)
+  const ui = await $.ui.mount({ ...PANE(), surface: 'desktop' })
+  await ui.press({ key: 'tab-plan' })
+  await ui.select({ key: 'scope', value: 'project' })
+  await ui.select({ key: 'role.builder.model', value: 'opus' })
+  await ui.select({ key: 'limit.atOnce', value: '8' })
+  // Leaving the scope would lose what is not applied yet.
+  await ui.select({ key: 'scope', value: 'chat' })
+  expect(await ui.find({ type: 'Text', text: /Apply or discard/ })).toBeDefined()
+  await ui.press({ key: 'review' })
+  await ui.press({ key: 'go' })
+  expect(stored.get(PROJECT)).toMatchObject({ plan: { 'role.builder.model': 'opus', 'limit.atOnce': '8' } })
+  stored.set(PROJECT, { plan: { ...TEAM.plan, 'role.builder.model': 'haiku', 'limit.atOnce': '8' }, at: NOW })
+  await ui.press({ key: 'undo' })
+  expect(stored.get(PROJECT)).toMatchObject({ plan: { 'role.builder.model': 'haiku', 'limit.atOnce': '2' } })
+  expect(await ui.find({ type: 'Text', text: /another chat changed since/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test('roles are added, given a model and removed', async ($, on) => {
   const { stored } = world(on, { store: { [PROJECT]: TEAM } })
   await $.session.start(START)
@@ -117,7 +187,7 @@ test('roles are added, given a model and removed', async ($, on) => {
   await ui.press({ key: 'tab-plan' })
   await ui.select({ key: 'scope', value: 'project' })
   await ui.select({ key: 'template', value: 'tester' })
-  await ui.input({ key: 'new-name-3', text: 'QA' })
+  await ui.input({ key: 'new-name-0', text: 'QA' })
   await ui.select({ key: 'role.qa.model', value: 'opus' })
   await ui.press({ key: 'remove-reviewer' })
   await ui.press({ key: 'review' })
@@ -131,7 +201,7 @@ test('roles are added, given a model and removed', async ($, on) => {
 })
 
 test('a review counts only for the edits it could see', async ($, on) => {
-  world(on, { store: { [PROJECT]: TEAM } })
+  const { of } = world(on, { store: { [PROJECT]: TEAM } })
   await $.session.start(START)
   const ui = await $.ui.mount({ ...PANE(), surface: 'desktop' })
   const line = async () => (await ui.find({ type: 'Text', text: /Turns that changed files/ }))?.text
@@ -153,7 +223,9 @@ test('a review counts only for the edits it could see', async ($, on) => {
   await edit()
   await edit()
   expect(await line()).toContain('files: 1; reviewed afterwards: 0')
-  expect(await ui.find({ key: 'open-remind' })).toBeDefined()
+  await ui.press({ key: 'open-remind' })
+  await ui.press({ key: 'go' })
+  expect(String(of('prompt')[0]?.text)).toContain('session-control:reviewer')
   await review(edit)
   expect(await line()).toContain('files: 1; reviewed afterwards: 0')
   await review(async () => undefined)
@@ -162,7 +234,21 @@ test('a review counts only for the edits it could see', async ($, on) => {
   await ui.unmount()
 })
 
-test('the main chat is compacted, cleared and reminded only through its own ways', async ($, on) => {
+test('a review counts also when the reviewer begins before its start has answered', async ($, on) => {
+  const { state } = world(on, { store: { [PROJECT]: TEAM } })
+  await $.session.start(START)
+  await $.turn.start({ turnId: '1', text: 'go' })
+  await $.tool.call({ tool: 'Edit', file_path: '/work/shop/a.ts', old_string: 'a', new_string: 'b' })
+  state.onSpawn = id => $.turn.start({ turnId: id, text: '', agentId: id })
+  const type = 'session-control:reviewer'
+  const { agentId = '' } = await $.agent.spawn({ ...BUILDER, subagentType: type })
+  await $.agent.report({ agentId, subagentType: type, provider: BUILDER.provider, status: 'completed', text: 'ok' })
+  const ui = await $.ui.mount({ ...PANE(), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /files: 1; reviewed afterwards: 1/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the main chat is compacted and cleared only through its own ways', async ($, on) => {
   const { of, state } = world(on)
   await $.session.start(START)
   const ui = await $.ui.mount({ ...PANE(), surface: 'desktop' })
@@ -183,6 +269,10 @@ test('the main chat is compacted, cleared and reminded only through its own ways
   state.box = 'my draft'
   await ui.press({ key: 'fill-/clear' })
   expect(state.box).toBe('my draft')
+  // Also where the box looks empty because the plugin cannot see into it.
+  state.isBoxHidden = true
+  await ui.press({ key: 'fill-/clear' })
+  expect(state.box).toContain('my draft')
   await ui.unmount()
 })
 
@@ -198,7 +288,7 @@ test('after the clear the new conversation is pointed to the handoff', async ($,
   await $.turn.start({ turnId: '2', text: 'hello' })
   await $.turn.start({ turnId: '3', text: 'more' })
   expect(told()).toHaveLength(1)
-  expect(told()[0]).toContain('read the handoff file')
+  expect(told()[0]).toContain('read the handoff file first')
   await ui.unmount()
 })
 
@@ -262,6 +352,25 @@ describe('the large view', () => {
     await ui.press({ key: 'go' })
     expect(stored.get('chat:local_two')).toMatchObject({ plan: { 'limit.atOnce': '1' } })
     expect(stored.get(CHAT)).toBe(undefined)
+    await ui.unmount()
+  })
+
+  test('goes back to this chat, with its own values, when the other one is gone', async ($, on) => {
+    const { files, stored } = world(on, {
+      store: { 'chat:local_two': { plan: { 'way.review': 'on' }, at: NOW } },
+    })
+    await $.session.start(START)
+    const ui = await $.ui.mount({ ...PANE('full'), surface: 'desktop' })
+    await ui.press({ key: 'refresh' })
+    await ui.press({ key: 'chat-local_two' })
+    delete files['/home/p/.claude/sessions/2.json']
+    await ui.press({ key: 'refresh' })
+    expect(await ui.find({ type: 'Text', text: /shop › Fix checkout/ })).toBeDefined()
+    await ui.press({ key: 'tab-plan' })
+    await ui.press({ key: 'toggle-review' })
+    await ui.press({ key: 'review' })
+    await ui.press({ key: 'go' })
+    expect(stored.get(CHAT)).toMatchObject({ plan: { 'way.review': 'on' } })
     await ui.unmount()
   })
 

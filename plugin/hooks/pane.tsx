@@ -87,7 +87,7 @@ type Kit = ReturnType<EngineInterface['ui']['resolve']>
 
 // Text being typed. It is read on a press and never drawn from, so a redraw
 // cannot take away what the person is in the middle of writing.
-const typed = { name: '', desc: '', note: '', message: '' }
+const typed = { name: '', desc: '', message: '', note: { where: '', text: '' } }
 const renamed = new Map<string, string>()
 
 const DOT: Record<string, string> = {
@@ -241,7 +241,11 @@ function memberRow(
           <Button
             key={`message-${member.id}`}
             label={say(lang, 'message')}
-            onPress={() => openSheet($, { kind: 'message', id: member.id })}
+            onPress={() => {
+              typed.message = ''
+
+              return openSheet($, { kind: 'message', id: member.id })
+            }}
           />
           <Button
             key={`model-${member.id}`}
@@ -475,7 +479,11 @@ function roleRow($: EngineInterface, draw: Draw, id: string): RenderElement {
             <Button
               key={`edit-${id}`}
               label={say(lang, isEditing ? 'editDone' : 'edit')}
-              onPress={press($, isEditing ? finish : () => setView($, { editing: id }))}
+              onPress={press($, async () => {
+                if (isEditing) return finish()
+                renamed.clear()
+                await setView($, { editing: id })
+              })}
             />
             <Button
               key={`remove-${id}`}
@@ -541,10 +549,10 @@ function newRole($: EngineInterface, draw: Draw): RenderElement {
     await edit($, (at, before, scope) => addRole(at, before, scope, draft))
     typed.name = ''
     typed.desc = ''
-    await setView($, { template: '', toast: '' })
+    await setView($, { template: '', added: view.added + 1, toast: '' })
   }
   // A new key once a role was added empties the fields.
-  const turn = roleIds(layers, view.scope, pending).length
+  const turn = view.added
 
   return (
     <Box flexDirection="column">
@@ -594,6 +602,7 @@ function chatWords($: EngineInterface, draw: Draw): RenderElement {
   const words = wordsFor(lang, layers, typeOf(files), view.scope, pending)
   const now = shown(layers, pending, 'note', view.scope)
   const isOwn = now.src === view.scope && now.v !== ''
+  const where = `${view.scope}-${view.viewed ?? 'here'}`
   const keep = (value: string) =>
     edit($, (at, before, scope) => setValue(at, before, scope, 'note', value.trim().slice(0, 1000)))
 
@@ -605,11 +614,11 @@ function chatWords($: EngineInterface, draw: Draw): RenderElement {
         <Text>{words || say(lang, 'wordsNone')}</Text>
       </Box>
       <Input
-        key="note"
+        key={`note-${where}`}
         label={say(lang, 'wordsOwn')}
         value={isOwn ? now.v : ''}
         onInput={value => {
-          typed.note = value
+          typed.note = { where, text: value }
         }}
         onSubmit={value => void keep(value)}
       />
@@ -618,7 +627,7 @@ function chatWords($: EngineInterface, draw: Draw): RenderElement {
           key="use-note"
           label={say(lang, 'use')}
           onPress={press($, async () => {
-            if (typed.note.trim() !== '') await keep(typed.note)
+            if (typed.note.where === where && typed.note.text.trim() !== '') await keep(typed.note.text)
           })}
         />
         {isOwn && (
@@ -626,7 +635,7 @@ function chatWords($: EngineInterface, draw: Draw): RenderElement {
             key="drop-note"
             label={say(lang, 'drop')}
             onPress={press($, async () => {
-              typed.note = ''
+              typed.note = { where, text: '' }
               await keep('')
             })}
           />
@@ -656,8 +665,9 @@ async function planScreen($: EngineInterface, draw: Draw): Promise<RenderElement
             { value: 'project', label: say(lang, 'scopeProject') },
           ]}
           onSelect={value =>
-            void (async () => {
-              await setPending($, () => ({}))
+            void press($, async () => {
+              if (await isHeldBack($)) return
+              if (value === 'project') await refreshChats($)
               await setView($, { scope: value === 'project' ? 'project' : 'chat', editing: null, toast: '' })
             })()
           }
@@ -699,6 +709,18 @@ async function planScreen($: EngineInterface, draw: Draw): Promise<RenderElement
       {chatWords($, draw)}
     </Box>
   )
+}
+
+/** Open changes belong to the chat and scope on show: they are applied or dropped before moving on. */
+async function isHeldBack($: EngineInterface): Promise<boolean> {
+  if (Object.keys(await getPending($)).length === 0) return false
+  await setView($, { toast: say(await getLang($), 'tFirst') })
+
+  return true
+}
+
+async function goTo($: EngineInterface, key: string | null): Promise<void> {
+  if (!(await isHeldBack($))) await viewChat($, key)
 }
 
 async function runningIn($: EngineInterface, draw: Draw): Promise<string[]> {
@@ -845,8 +867,8 @@ async function sheetScreen(
       ])
     case 'message': {
       const send = async (text: string) => {
-        await messageMember($, sheet.id, text)
-        typed.message = ''
+        typed.message = text
+        if (await messageMember($, sheet.id, text)) typed.message = ''
       }
       const field = (
         <Box flexDirection="column">
@@ -926,7 +948,7 @@ function chatList($: EngineInterface, draw: Draw, rows: readonly ChatRow[], curr
             .filter(row => row.project === project)
             .slice(0, 12)
             .map(row => (
-              <Button key={`chat-${row.key}`} plain onPress={press($, () => viewChat($, row.key))}>
+              <Button key={`chat-${row.key}`} plain onPress={press($, () => goTo($, row.key))}>
                 <Text color={DOT[row.state] ?? 'inactive'}>● </Text>
                 <Text bold={row.key === current}>{row.title || say(lang, 'untitled')}</Text>
                 <Text dimColor> {say(lang, row.state)}</Text>
@@ -993,7 +1015,7 @@ export async function drawPane($: EngineInterface, e: PaneInput): Promise<Render
         {!isHere && <Text dimColor>{say(lang, 'otherLine')}</Text>}
         {!isHere && (
           <Box flexDirection="row" gap={1}>
-            <Button key="go-here" label={say(lang, 'goHere')} onPress={press($, () => viewChat($, null))} />
+            <Button key="go-here" label={say(lang, 'goHere')} onPress={press($, () => goTo($, null))} />
             {me?.canOpenBeside === true && row.host !== null && row.state !== 'stopped' && (
               <Button
                 key="beside"
@@ -1033,7 +1055,11 @@ export async function drawPane($: EngineInterface, e: PaneInput): Promise<Render
               key="review"
               label={say(lang, 'review')}
               variant="primary"
-              onPress={() => openSheet($, { kind: 'plan' })}
+              onPress={press($, async () => {
+                // The sheet names the chats that run now.
+                if (view.scope === 'project') await refreshChats($)
+                await openSheet($, { kind: 'plan' })
+              })}
             />
           </Box>
         </Box>

@@ -1,30 +1,103 @@
 # claude-session-control
 
-See and steer your own Claude Code chats: which project, which chat, which model, how full its context is, and how it puts together a team of sub-agents.
+A Claude Code plugin that shows you the sub-agents of a chat, lets you act on them, and holds each project to a team strategy you set once.
 
-**Status: design only.** There is nothing to install yet. The design is open for discussion before any code is written.
+[中文说明在下面](#中文)
 
-- [Design](docs/DESIGN.md) (starts with a short summary in Chinese)
+- **See**: who is running, on which model and effort, how much context each one uses, and whether the strategy was followed.
+- **Act**: stop a sub-agent, send it a message, or move it to another model while it works. Compact the chat, or have it record its progress and clear itself.
+- **Set once per project**: which roles there are, which model each one runs on, how many may run at once, how deep they may nest, and how they work together. One chat can have its own exceptions. Anything you leave out stays Claude Code's default.
+
+Every change shows what it will do before it does it, and says whether it is enforced or only asked of the model.
+
+## Install
+
+In a terminal session of Claude Code:
+
+```
+/plugin install session-control --marketplace orocsy/claude-session-control
+```
+
+From a shell:
+
+```bash
+claude plugin install session-control --marketplace orocsy/claude-session-control
+```
+
+In the desktop app: **+** next to the message box → **Plugins** → **Add marketplace** → `orocsy/claude-session-control` → add `session-control`.
+
+It needs a Claude Code version with function hooks for plugins; it was built and tested on 2.1.355. A plugin runs code on your machine with your permissions, so read it first: it is all in [`plugin/hooks`](plugin/hooks).
+
+## Use
+
+| Type this | To |
+| --- | --- |
+| `/control` | open the panel beside the chat |
+| `/control all` | open the large view with all your chats |
+| `/strategy` | print the strategy in force and where each value comes from |
+
+Start with **Team strategy**, turn on one way of working (for example *Build then review*), press **See what will happen**, then **Apply**. A chat that is running follows it from its next sub-agent on.
+
+### What is enforced, and what is asked
+
+| Setting | How it holds |
+| --- | --- |
+| Model of a role, effort, tools, context limit | Enforced when a sub-agent starts |
+| How many at once, how deep, no role allowed or not | Enforced: a start over the limit is refused, and the chat is told why |
+| Read-only role | Enforced: no editing tools, and only shell commands that Claude Code itself holds to be reads |
+| Ways of working, your own line, "record and clear" | Asked: the chat is told, and the panel counts whether it did it |
+
+Good to know:
+
+- "Everyone else" covers the built-in agent types only. Agents you wrote yourself keep their own model, unless you make a role with the same name.
+- Workflow agents are counted but not limited.
+- If the plugin cannot read your strategy, it refuses new sub-agents rather than letting them run without your limits. Turning the plugin off lifts that.
+- Changing the main chat's own model is left to the app and its own confirmation.
+
+## What it stores
+
+Your strategies, your language choice, and one small record per chat (title, project folder, model, token counts, the state of its sub-agents) so that the large view can show your other chats. No task text, messages or code. Everything stays on your machine, in Claude Code's plugin storage. Records of chats not used for 60 days are removed.
+
+## Development
+
+```bash
+claude plugin validate plugin
+claude plugin test plugin
+```
+
+- [Design and what was tried](docs/DESIGN.md)
 - [Clickable mockup](docs/mockup.html): download it and open it in a browser. All data in it is made up.
-- [Discussions](../../discussions): questions, ideas, and what you would want to control
-
-## The problem
-
-- You have many chats over many projects, and it is hard to tell which one runs on which model, or which one is close to full.
-- A chat can start its own sub-agents. You see little of them, and the rules for starting them live only in what you typed.
-- Settings are spread over files, commands and menus, and it is not clear which one won.
-
-## The idea
-
-- Pick a project, pick a chat, see its team, act on it.
-- Write down once, per project, how a chat should build a team: which roles, which models, how they work together. Anything you leave out stays Claude Code's own default.
-- Every value says where it came from and when a change takes effect. What cannot be changed is shown, not offered.
+- [Discussions](../../discussions): questions, ideas, and what you would want to control. Chinese or English.
 
 ## 中文
 
-这个项目想做一件事：让你看清并控制自己的 Claude Code 会话，包括哪个项目、哪个会话、用什么模型、上下文用了多少，以及它怎样组建子代理团队。
+这个 Claude Code 插件让你看清一个会话开了哪些子代理，能直接管它们，还能给每个项目定一套“怎样组队”的策略。
 
-目前只有设计稿，还没有可安装的东西。欢迎到 [Discussions](../../discussions) 讨论，中文英文都可以。
+- **看**：谁在跑、用什么模型和力度、上下文用了多少、有没有照策略做。
+- **管**：停掉某个子代理、给它发消息、中途换模型；压缩会话，或让会话先记录进度再清空。
+- **定一次，全项目照做**：有哪些角色、各用什么模型、最多同时几个、最多几层、怎样配合。单个会话可以有例外。没填的就按 Claude Code 默认。
+
+每次改动，先告诉你会发生什么，你确认了才生效；也会写清楚哪些是强制的，哪些只是“告诉模型”。
+
+**安装**
+
+终端里的 Claude Code：
+
+```
+/plugin install session-control --marketplace orocsy/claude-session-control
+```
+
+桌面版：消息框旁边的 **+** → **Plugins** → **Add marketplace** → 填 `orocsy/claude-session-control` → 添加 `session-control`。
+
+**使用**
+
+- `/control`：在会话旁边打开面板
+- `/control all`：打开大图，看所有会话
+- `/strategy`：列出现在生效的策略，以及每一项来自哪里
+
+第一次用：点“团队策略”，打开一种配合方式，点“看看会发生什么”，再点“应用”。正在跑的会话，从下一个子代理开始照做。
+
+**它存什么**：策略、语言，以及每个会话的一小份状态（标题、项目文件夹、模型、用量、子代理状态）。不存任务内容、消息或代码。全部留在你自己的电脑上，60 天没用的会话记录会自动删掉。
 
 ---
 

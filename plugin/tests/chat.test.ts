@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 
 import { CHAT, NOW, PROJECT, TEAM, world } from './world'
 
+const PROMPT = { text: 'go', wait: true, origin: { kind: 'composer' } } as const
 const START = { cwd: '/work/shop', surface: 'desktop', isInteractive: true } as const
 const spawn = (type: string, tier: 'core' | 'user', more: object = {}) =>
   ({
@@ -52,6 +54,45 @@ describe('starting a chat', () => {
     expect(told()).toHaveLength(2)
   })
 
+  test('has the roles and the words ready before the turn begins', async ($, on) => {
+    const { told, of, stored } = world(on)
+    await $.session.start(START)
+    expect(of('register')).toEqual([])
+    // Another chat sets a strategy for the project, then a prompt comes in here.
+    stored.set(PROJECT, TEAM)
+    await $.prompt.submit(PROMPT)
+    expect(of('register').map(role => role.name)).toEqual(['builder', 'reviewer', 'finder'])
+    expect(told()).toHaveLength(1)
+    await $.turn.start(turn('1'))
+    expect(told()).toHaveLength(1)
+  })
+
+  test('sees within seconds what another chat changed, and hears only what holds in the end', async ($, on) => {
+    const { told, of, stored, clock } = world(on)
+    await $.session.start(START)
+    stored.set(PROJECT, TEAM)
+    await clock.advance(15_000)
+    expect(of('register')).toHaveLength(3)
+    stored.set(PROJECT, { plan: { note: 'Be brief.' }, at: NOW })
+    await clock.advance(30_000)
+    expect(told()).toEqual([])
+    await $.prompt.submit(PROMPT)
+    expect(told()).toHaveLength(1)
+    expect(told()[0]).toContain('Be brief.')
+  })
+
+  test('is not told the strategy is off while its limits hold', async ($, on) => {
+    const { told, stored } = world(on, { store: { [PROJECT]: { plan: { note: 'Be brief.', 'limit.atOnce': '2' }, at: NOW } } })
+    await $.session.start(START)
+    await $.prompt.submit(PROMPT)
+    stored.set(PROJECT, { plan: { 'limit.atOnce': '2' }, at: NOW })
+    await $.prompt.submit(PROMPT)
+    expect(told()[1]).toContain('Its limits still hold')
+    stored.set(PROJECT, { plan: {}, at: NOW })
+    await $.prompt.submit(PROMPT)
+    expect(told()).toHaveLength(2)
+  })
+
   test('says nothing and changes nothing without a strategy', async ($, on) => {
     const { told, of } = world(on)
     await $.session.start(START)
@@ -97,11 +138,22 @@ describe('starts', () => {
     expect(nested.deny).toContain('may not start another')
   })
 
-  test('follow a change another chat made to the project', async ($, on) => {
-    world(on, { store: { [PROJECT]: { plan: { 'limit.atOnce': '1' }, at: NOW } } })
+  test('follow a change another chat made to the project, from the very next one', async ($, on) => {
+    const { stored } = world(on, { store: { [PROJECT]: TEAM } })
     await $.session.start(START)
     await $.agent.spawn(spawn('Explore', 'core'))
+    stored.set(PROJECT, { plan: { 'limit.atOnce': '1', 'role._others.model': 'haiku' }, at: NOW })
     expect((await $.agent.spawn(spawn('Explore', 'core'))).deny).toContain('allows 1')
+  })
+
+  test('hold the limit after a reload, with members already running', async ($, on) => {
+    const { of, agents } = world(on, { store: { [PROJECT]: { plan: { 'limit.atOnce': '4' }, at: NOW } } })
+    for (const id of ['x1', 'x2', 'x3'])
+      agents.push({ id, type: 'Explore', status: 'running', model: 'claude-opus-5-6', tokenCount: 0 })
+    await $.session.start(START)
+    const all = await Promise.all([1, 2, 3, 4].map(() => $.agent.spawn(spawn('Explore', 'core'))))
+    expect(all.filter(one => one.deny === undefined)).toHaveLength(1)
+    expect(of('spawn')).toHaveLength(1)
   })
 
   test("take this chat's exception over the project", async ($, on) => {
@@ -129,17 +181,107 @@ describe('starts', () => {
 })
 
 describe('members', () => {
+  const check = ($: Engine, more: object) => $.tool.check({ tool: 'Bash', input: { command: 'x' }, ...more })
+
   test('that are read only run reading commands and no others', async ($, on) => {
     world(on, { store: { [PROJECT]: TEAM } })
     await $.session.start(START)
     const { agentId } = await $.agent.spawn(spawn('session-control:finder', 'user'))
-    const check = (more: object) => $.tool.check({ tool: 'Bash', input: { command: 'x' }, ...more })
-    expect(await check({ agentId, isReadOnly: true })).toMatchObject({ decision: 'allow' })
-    expect(await check({ agentId })).toMatchObject({ decision: 'deny' })
+    expect(await check($, { agentId, isReadOnly: true })).toMatchObject({ decision: 'allow' })
+    expect(await check($, { agentId })).toMatchObject({ decision: 'deny' })
     // The main chat and other members are not touched.
-    expect(await check({})).toMatchObject({ decision: 'allow' })
+    expect(await check($, {})).toMatchObject({ decision: 'allow' })
     const other = await $.agent.spawn(spawn('session-control:builder', 'user'))
-    expect(await check({ agentId: other.agentId })).toMatchObject({ decision: 'allow' })
+    expect(await check($, { agentId: other.agentId })).toMatchObject({ decision: 'allow' })
+  })
+
+  test('keep what they may do as it was when they started', async ($, on) => {
+    const { stored } = world(on, { store: { [PROJECT]: TEAM } })
+    await $.session.start(START)
+    const finder = await $.agent.spawn(spawn('session-control:finder', 'user'))
+    const builder = await $.agent.spawn(spawn('session-control:builder', 'user'))
+    const plan = { ...TEAM.plan, 'role.finder.tools': 'all', 'role.builder.tools': 'read' }
+    stored.set(PROJECT, { plan, at: NOW })
+    await $.prompt.submit(PROMPT)
+    expect(await check($, { agentId: finder.agentId })).toMatchObject({ decision: 'deny' })
+    expect(await check($, { agentId: builder.agentId })).toMatchObject({ decision: 'allow' })
+  })
+
+  test('of a workflow are held to reading too when their role is', async ($, on) => {
+    world(on, { store: { [PROJECT]: TEAM } })
+    await $.session.start(START)
+    const workflow = { runId: 'wf_1', agentIndex: 1 }
+    const { agentId } = await $.agent.spawn(spawn('session-control:finder', 'user', { workflow }))
+    expect(await check($, { agentId })).toMatchObject({ decision: 'deny' })
+  })
+})
+
+describe('who this chat is', () => {
+  const CLEARING = { sessionId: 's-old', at: NOW }
+
+  test('a run started by a command of a chat is not that chat', async ($, on) => {
+    const { told, stored } = world(on, {
+      store: { 'clearing:local_here': CLEARING, [CHAT]: { plan: { note: 'Only here.' }, at: NOW } },
+      env: { CLAUDE_CODE_CHILD_SESSION: '1' },
+    })
+    await $.session.start(START)
+    await $.prompt.submit(PROMPT)
+    await $.agent.spawn(spawn('Explore', 'core'))
+    expect(told()).toEqual([])
+    expect(stored.get('clearing:local_here')).toEqual(CLEARING)
+    expect([...stored.keys()].filter(key => key.startsWith('record:'))).toEqual([])
+  })
+
+  test('a clear in a terminal takes the chat\'s own settings along and starts the counts over', async ($, on) => {
+    const { told, state, stored } = world(on, {
+      store: { 'chat:s-here': { plan: { note: 'Only here.' }, at: NOW } },
+      env: { CLAUDE_CODE_HOST_SESSION_ID: '' },
+    })
+    await $.session.start(START)
+    await $.prompt.submit(PROMPT)
+    await $.agent.spawn(spawn('Explore', 'core'))
+    expect(told()).toHaveLength(1)
+    await $.session.end({ reason: 'clear', sessionId: 's-here', resume: { id: 's-here' } })
+    state.sessionId = 's-new'
+    await $.prompt.submit(PROMPT)
+    expect(told()).toHaveLength(2)
+    expect(told()[1]).toContain('Only here.')
+    expect(stored.get('chat:s-new')).toMatchObject({ plan: { note: 'Only here.' } })
+    await $.agent.spawn(spawn('Explore', 'core'))
+    expect(stored.get('record:s-new')).toMatchObject({ stats: { starts: 1 } })
+  })
+
+  test('opening an earlier conversation keeps what Claude Code brought back with it', async ($, on) => {
+    const { told, state, stored } = world(on, {
+      store: { [PROJECT]: TEAM },
+      env: { CLAUDE_CODE_HOST_SESSION_ID: '' },
+    })
+    await $.session.start(START)
+    await $.prompt.submit(PROMPT)
+    await $.agent.spawn(spawn('Explore', 'core'))
+    await $.session.end({ reason: 'resume', sessionId: 's-here', resume: { id: 's-here' } })
+    state.sessionId = 's-earlier'
+    await $.prompt.submit(PROMPT)
+    expect(told()).toHaveLength(1)
+    await $.agent.spawn(spawn('session-control:builder', 'user'))
+    expect(stored.get('record:s-earlier')).toMatchObject({ stats: { starts: 2 } })
+  })
+
+  test('records of long gone chats are cleared out, a used chat\'s own settings and projects stay', async ($, on) => {
+    const old = NOW - 61 * 24 * 60 * 60 * 1000
+    const { stored, clock } = world(on, {
+      store: {
+        'record:gone': { at: old },
+        'chat:gone': { plan: { note: 'x' }, at: old },
+        'chat:used': { plan: { note: 'x' }, at: old },
+        'record:used': { at: NOW },
+        'project:/work/old': { plan: { note: 'x' }, at: old },
+      },
+    })
+    await $.session.start(START)
+    await clock.advance(31_000)
+    const left = [...stored.keys()].filter(key => !key.includes('local_here'))
+    expect(left.sort()).toEqual(['chat:used', 'project:/work/old', 'record:used'])
   })
 })
 

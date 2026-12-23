@@ -30,6 +30,7 @@ export const FIRST_VIEW: View = {
   isMore: false,
   editing: null,
   template: '',
+  added: 0,
   toast: '',
 }
 
@@ -56,9 +57,10 @@ const lead = atom(
 )
 const swaps = atom({ plugin: 'session-control', key: 'swaps' } as const, {}, { shape: 'swaps-1' })
 const chats = atom({ plugin: 'session-control', key: 'chats' } as const, [], { shape: 'chats-1' })
-const view = atom({ plugin: 'session-control', key: 'view' } as const, FIRST_VIEW, { shape: 'view-1' })
-const undo = atom({ plugin: 'session-control', key: 'undo' } as const, null, { shape: 'undo-1' })
+const view = atom({ plugin: 'session-control', key: 'view' } as const, FIRST_VIEW, { shape: 'view-2' })
+const undo = atom({ plugin: 'session-control', key: 'undo' } as const, null, { shape: 'undo-2' })
 const setup = atom({ plugin: 'session-control', key: 'setup' } as const, null, { shape: 'setup-1' })
+const readers = atom({ plugin: 'session-control', key: 'readers' } as const, [] as string[])
 const told = atom({ plugin: 'session-control', key: 'told' } as const, '')
 const isRoomAsked = atom({ plugin: 'session-control', key: 'isRoomAsked' } as const, false)
 
@@ -188,4 +190,13 @@ export function getIsRoomAsked($: EngineInterface): Promise<boolean> {
 }
 export function setIsRoomAsked($: EngineInterface, change: (now: boolean) => boolean): Promise<boolean> {
   return update($, isRoomAsked, change)
+}
+
+/** The members held to reading, by id, as each was when it started. */
+export function getReaders($: EngineInterface): Promise<string[]> {
+  return read($, readers)
+}
+export function setReaders($: EngineInterface, change: (now: string[]) => string[]): Promise<string[]> {
+  // Kept with the conversation, so a resumed chat still has it.
+  return update($, readers, change, { lasts: 'transcript' })
 }

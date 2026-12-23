@@ -306,4 +306,8 @@ export const applyTo = (plan: Plan, pending: Pending): { plan: Plan; before: Pen
   return { plan: cleanPlan(next), before }
 }
 
+/** What an undo may put back: only the values that still stand as that change left them. */
+export const undoing = (plan: Plan, before: Pending, after: Pending): Pending =>
+  Object.fromEntries(Object.entries(before).filter(([key]) => (plan[key] ?? null) === (after[key] ?? null)))
+
 export const toTokens = (size: string): number => (/^\d+k$/.test(size) ? parseInt(size, 10) * 1000 : 0)

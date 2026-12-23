@@ -53,6 +53,12 @@ export const world = (
     sessionId: 's-here',
     box: '',
     stopDeny: undefined as string | undefined,
+    sendFailure: undefined as string | undefined,
+    /** The box cannot be read, as where an app draws it itself. */
+    isBoxHidden: false,
+    /** What happens in a member before its start has answered. */
+    onSpawn: undefined as ((id: string) => Promise<unknown>) | undefined,
+   
     resolved: 'claude-opus-5-6',
   }
 
@@ -146,12 +152,13 @@ export const world = (
 
     return { value: { agent: `session-control:${e.name}` } }
   })
-  on('agent.spawn', (_, e) => {
+  on('agent.spawn', async (_, e) => {
     const id = `a${state.nextId}`
     state.nextId += 1
     const model = e.model === undefined ? e.parentModel : `claude-${e.model}-5-5`
     agents.push({ id, type: e.subagentType, status: 'running', model, tokenCount: 0 })
     calls.push({ what: 'spawn', type: e.subagentType, model: e.model })
+    await state.onSpawn?.(id)
 
     return { model, agentId: id }
   })
@@ -168,6 +175,7 @@ export const world = (
   })
   on('tool.check', () => ({ decision: 'allow' }))
   on('session.send', (_, e) => {
+    if (state.sendFailure !== undefined) return { isDelivered: false, reason: state.sendFailure }
     calls.push({ what: 'send', to: e.to, text: e.text })
 
     return { isDelivered: true }
@@ -177,11 +185,11 @@ export const world = (
 
     return { text: e.text }
   })
-  on('prompt.read', () => ({ value: { text: state.box, cursor: 0 } }))
+  on('prompt.read', () => ({ value: { text: state.isBoxHidden ? '' : state.box, cursor: 0 } }))
   on('prompt.fill', (_, e) => {
-    state.box = e.text
+    state.box = e.mode === 'replace' ? e.text : state.box + e.text
 
-    return { isFilled: true, text: e.text, cursor: e.text.length }
+    return { isFilled: true, text: state.box, cursor: state.box.length }
   })
   on('ui.open', (_, e) => {
     calls.push({ what: 'open', placement: e.placement })
@@ -190,6 +198,7 @@ export const world = (
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('session.compact', () => ({ messages: [{ role: 'user' as const, text: 'summary', toolUses: [] }] }))
 
   const told = () =>
@@ -199,7 +208,7 @@ export const world = (
       .map(row => row.message.content.map(block => ('text' in block ? String(block.text) : '')).join(''))
 
   return {
-    agents,
+    agents, files,
     calls,
     clock,
     state,

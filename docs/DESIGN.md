@@ -1,6 +1,6 @@
 # Claude session control: design, version 2
 
-Draft. The product is not built. The controls were tried with a throwaway plugin on 24 Dec 2026 (see Phase 0). The [mockup](mockup.html) uses made-up data.
+Phases 1 and 2 are built: the plugin is in [`plugin/`](../plugin). The controls were first tried with a throwaway plugin on 24 Dec 2026 (see Phase 0). The [mockup](mockup.html) uses made-up data and shows the plan, not every detail of what was built.
 
 ## 中文摘要（先读这里）
 
@@ -47,9 +47,9 @@ A plugin can refuse or change a start. It cannot make one happen. So each way ha
 |---|---|---|---|
 | Build then review | sub-agents `builder`, `reviewer` | each role's model, effort, what it may do | review before saying "done" |
 | Search in parallel | sub-agents `finder` | model, read-only, how many at once | when to split up |
-| Two models discuss | two sub-agents, one shared file | which two models | when, and how many rounds |
+| Two models discuss | sub-agents `thinker-a`, `thinker-b` | which two models, read-only | when, and how many rounds; the chat passes each answer to the other |
 
-**Roles** belong to the project: name, what it does, model, effort, what it may do, context limit (100k at least). "Read only" cannot run commands, so no tests; with "run commands", not changing files is only asked.
+**Roles** belong to the project: name, what it does, model, effort, what it may do, context limit (100k at least). "Read only" has no editing tools and may run only the shell commands that Claude Code itself holds to be reads; with "run commands", not changing files is only asked.
 
 **Everyone else.** Most starts name no role. One row sets their model, empty at first. It covers only Claude Code's built-in types. An agent that you or another plugin wrote keeps its own model unless you make it a role: in the trial, a row without this rule moved a hand-written Opus agent to Haiku. Starts are logged, not refused.
 
@@ -57,20 +57,24 @@ A plugin can refuse or change a start. It cannot make one happen. So each way ha
 
 **If the chat ignores it.** A refused start returns with the reason. If the chat names another model, the strategy wins and the log says "asked Opus, got Sonnet". For the asked part the pane shows counts ("files changed 3 times, 2 reviewed") and a Remind button.
 
-## Strategy file
+## How a strategy is stored
 
-One file per project, in the plugin's own data folder, not the repository. A chat's exceptions sit in a second file of the same shape.
+In Claude Code's own storage for the plugin, not in the repository: one entry per project, and one per chat that has exceptions. Each is a flat list of values, so one value can change, fall through or be undone without touching the others. Two chats that save at the same moment do not overwrite each other: the second save is made again on top of the first.
 
 ```json
 {
-  "ways": { "review": true, "search": true },
-  "roles": {
-    "builder":  { "does": "Changes code.", "model": "sonnet", "effort": "high" },
-    "reviewer": { "does": "Checks a change.", "model": "opus", "tools": "run" },
-    "finder":   { "does": "Searches files.", "model": "haiku", "tools": "read" }
-  },
-  "others": { "model": "" },
-  "limits": { "atOnce": 4, "depth": 1, "noRole": "log", "clearAt": "150k" }
+  "way.review": "on",
+  "role.builder.name": "Builder",
+  "role.builder.model": "sonnet",
+  "role.builder.effort": "high",
+  "role.reviewer.name": "Reviewer",
+  "role.reviewer.model": "opus",
+  "role.reviewer.tools": "run",
+  "role._others.model": "haiku",
+  "limit.atOnce": "4",
+  "limit.depth": "1",
+  "limit.room": "150k",
+  "note": "Your own line, added to what the chat is told."
 }
 ```
 

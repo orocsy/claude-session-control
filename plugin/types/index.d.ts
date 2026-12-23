@@ -86,6 +86,8 @@ export type View = {
   isMore: boolean
   editing: string | null
   template: string
+  /** How many roles were added: the fields for a new one start empty after each. */
+  added: number
   toast: string
 }
 
@@ -93,6 +95,7 @@ export type Undo = {
   scope: 'project' | 'chat'
   key: string
   before: Record<string, string | null>
+  after: Record<string, string | null>
   owner: string
 }
 
@@ -111,6 +114,7 @@ declare module 'claude-code' {
       log: Shaped<Entry[]>
       lead: Shaped<Lead>
       swaps: Shaped<Record<string, string>>
+      readers: string[]
       chats: Shaped<ChatRow[]>
       view: Shaped<View>
       undo: Shaped<Undo | null>

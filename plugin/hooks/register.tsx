@@ -1,5 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
+import type { Member } from '../types'
 import type { Lang } from './words'
 import type { Layers } from './plan'
 import {
@@ -11,6 +12,7 @@ import {
   leaveRecord,
   memberName,
   note,
+  noteEnd,
   openPane,
   pickUp,
   quietly,
@@ -22,20 +24,21 @@ import {
 } from './act'
 import { prune } from './data'
 import type { Verdict } from './guard'
-import { judge } from './guard'
+import { PREFIX, judge } from './guard'
 import { drawBand, drawPane } from './pane'
-import { isEmpty } from './plan'
+import { inForce, isEmpty } from './plan'
 import { syncRoles } from './roles'
 import {
   getLang,
-  getLayers,
   getMe,
   getMembers,
+  getReaders,
   getStats,
   getSwaps,
   setLang,
   setLead,
   setMembers,
+  setReaders,
   setStats,
   setTold,
 } from './state'
@@ -70,16 +73,67 @@ const layersNow = async ($: EngineInterface): Promise<Layers> => {
   return last
 }
 
+// The strategy the roles were last registered from.
+let settled = ''
+
 const settle = async ($: EngineInterface): Promise<void> => {
-  await identify($)
+  // Who this chat is changes with a clear or a resume; its title and agent files
+  // are looked up after each turn, not while a prompt waits.
+  if ((await getMe($))?.sessionId !== (await $.session.id())) await identify($)
   const me = await getMe($)
-  await syncRoles($, await getLang($), await layersNow($), me?.files ?? [])
+  const layers = await layersNow($)
+  await syncRoles($, await getLang($), layers, me?.files ?? [])
+  settled = JSON.stringify(layers)
+}
+
+const prepare = async ($: EngineInterface): Promise<void> => {
+  await settle($)
+  await pickUp($)
+  await tell($)
+}
+
+// How often an open chat looks for a change another chat made to its project.
+const WATCH = 15_000
+// Old records are cleared out once the chat is up, not while it starts.
+const PRUNE = 30_000
+
+const keepUp = async ($: EngineInterface): Promise<void> => {
+  if (JSON.stringify(await layersNow($)) !== settled) await settle($)
+}
+
+/** A start let through: its member's id once Claude Code gave one, null when it was refused after all. */
+type Flight = { type: string; id: string | null | undefined }
+type Places = { flights: Set<Flight>; known: Set<string> }
+
+/** How many run now, with the starts that are on their way and may or may not be listed yet. */
+const countRunning = async ($: EngineInterface, places: Places, resumed: string | undefined): Promise<number> => {
+  const flights = [...places.flights]
+  const running = (await $.agent.list()).filter(one => isLive(one.status) && one.id !== resumed)
+  // With nothing on its way, whatever is listed was let through before.
+  if (flights.length === 0) for (const one of running) places.known.add(one.id)
+  const listed = new Set(running.map(one => one.id))
+  const late = flights.filter(one => typeof one.id === 'string' && !listed.has(one.id)).length
+  const open = flights.filter(one => one.id === undefined).map(one => one.type)
+  const unseen = running.filter(one => !places.known.has(one.id)).map(one => one.type)
+  const pairs = [...new Set([...open, ...unseen])].map(type =>
+    Math.max(open.filter(one => one === type).length, unseen.filter(one => one === type).length),
+  )
+
+  return running.length - unseen.length + late + pairs.reduce((sum, one) => sum + one, 0)
+}
+
+const isReadRole = (layers: Layers, type: string): boolean =>
+  type.startsWith(PREFIX) && inForce(layers, `role.${type.slice(PREFIX.length)}.tools`) === 'read'
+
+const holdReader = async ($: EngineInterface, id: string): Promise<void> => {
+  await setReaders($, now => [id, ...now.filter(one => one !== id)].slice(0, 500))
 }
 
 export const register: Register = on => {
-  // Starts let through whose member is not in Claude Code's list yet.
-  let inFlight = 0
-  const seen = new Set<string>()
+  const places: Places = { flights: new Set(), known: new Set() }
+  // Starts are decided one after another, so several in one message cannot all
+  // take the same free place.
+  let gate: Promise<void> | null = null
   const runs = new Set<string>()
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -97,7 +151,8 @@ export const register: Register = on => {
     })
     await quietly(() => settle($))
     await quietly(() => reconcile($))
-    await quietly(() => prune($))
+    $.clock.after(PRUNE, () => quietly(() => prune($)))
+    $.clock.every(WATCH, () => quietly(() => keepUp($)))
 
     return next(e)
   })
@@ -132,30 +187,51 @@ export const register: Register = on => {
         })
       }
 
-      return next(e)
+      const run = await next(e)
+      const { agentId } = run
+      if (agentId !== undefined && isReadRole(await layersNow($), e.subagentType)) await holdReader($, agentId)
+
+      return run
     }
 
-    const layers = await layersNow($)
-    const list = await $.agent.list()
-    const kept = await getMembers($)
-    const parent = kept.find(one => one.id === e.parentAgentId)
-    const running = list.filter(one => isLive(one.status) && one.id !== e.resume?.agentId)
-    // A start still on its way may be in the list already, so the two are not added up.
-    const unseen = running.filter(one => !seen.has(one.id)).length
-    const count = running.length - unseen + Math.max(unseen, inFlight)
-    const verdict: Verdict = judge(
-      layers,
-      {
-        type: e.subagentType,
-        tier: e.provider.tier,
-        asked: e.model,
-        parentModel: e.parentModel,
-        isFork: e.fork,
-        isResume: e.resume !== undefined,
-        depth: e.parentAgentId === undefined ? 1 : (parent?.depth ?? 1) + 1,
-      },
-      count,
-    )
+    const flight: Flight = { type: e.subagentType, id: undefined }
+    const before = gate
+    let release = (): void => {}
+    const mine = new Promise<void>(resolve => {
+      release = resolve
+    })
+    gate = mine
+    let layers: Layers
+    let kept: Member[]
+    let count: number
+    let verdict: Verdict
+    let depth: number
+    try {
+      // A decision that never ends must not hold up every start after it.
+      if (before !== null) await Promise.race([before, $.clock.sleep(5_000)])
+      layers = await layersNow($)
+      kept = await getMembers($)
+      const parent = kept.find(one => one.id === e.parentAgentId)
+      depth = e.parentAgentId === undefined ? 1 : (parent?.depth ?? 1) + 1
+      count = await countRunning($, places, e.resume?.agentId)
+      verdict = judge(
+        layers,
+        {
+          type: e.subagentType,
+          tier: e.provider.tier,
+          asked: e.model,
+          parentModel: e.parentModel,
+          isFork: e.fork,
+          isResume: e.resume !== undefined,
+          depth,
+        },
+        count,
+      )
+      if (verdict.deny === undefined) places.flights.add(flight)
+    } finally {
+      release()
+      if (gate === mine) gate = null
+    }
     if (verdict.deny !== undefined) {
       await quietly(async () => {
         await setStats($, now => ({ ...now, refused: now.refused + 1 }))
@@ -167,28 +243,30 @@ export const register: Register = on => {
       return { deny: verdict.deny }
     }
 
-    inFlight += 1
     const started = await next(verdict.model === '' ? e : { ...e, model: verdict.model }).finally(() => {
-      inFlight -= 1
+      flight.id = null
+      places.flights.delete(flight)
     })
     if (started.deny !== undefined || started.agentId === undefined) return started
+    flight.id = started.agentId
     const { agentId, model } = started
-    seen.add(agentId)
+    places.known.add(agentId)
+    if (isReadRole(layers, e.subagentType)) await holdReader($, agentId)
     await quietly(async () => {
       const lang = await getLang($)
-      const before = kept.find(one => one.id === agentId)
+      const old = kept.find(one => one.id === agentId)
       const effort = (await $.agent.list()).find(one => one.id === agentId)?.effort
       const member = {
         id: agentId,
         type: e.subagentType,
         role: verdict.role,
-        label: before?.label ?? e.description,
+        label: old?.label ?? e.description,
         status: 'running' as const,
         model,
-        effort: String(effort ?? before?.effort ?? ''),
-        tokens: before?.tokens ?? 0,
+        effort: String(effort ?? old?.effort ?? ''),
+        tokens: old?.tokens ?? 0,
         startedAt: await $.clock.now(),
-        depth: before?.depth ?? (e.parentAgentId === undefined ? 1 : (parent?.depth ?? 1) + 1),
+        depth: old?.depth ?? depth,
       }
       await keepMember($, member)
       if (e.resume !== undefined) return
@@ -212,12 +290,8 @@ export const register: Register = on => {
   // A read-only role may run the commands Claude Code itself holds to be reads.
   on('tool.check', { tool: 'Bash' }, async ($, e, next) => {
     if (e.agentId === undefined || e.isReadOnly === true) return next(e)
-    const member = (await getMembers($)).find(one => one.id === e.agentId)
-    if (member === undefined || member.role === null) return next(e)
-    const layers = await getLayers($)
-    const isRead =
-      (layers.chat[`role.${member.role}.tools`] ?? layers.project[`role.${member.role}.tools`]) === 'read'
-    if (!isRead || !member.type.startsWith('session-control:')) return next(e)
+    // As it was when the member started: a change to the role is for the next one.
+    if (!(await getReaders($)).includes(e.agentId)) return next(e)
 
     return {
       decision: 'deny',
@@ -270,6 +344,7 @@ export const register: Register = on => {
       )
       if (status === 'done' && list.find(one => one.id === e.agentId)?.role === 'reviewer') {
         const from = reviews.get(e.agentId)
+        reviews.delete(e.agentId)
         await setStats(
           $, // An edit made while the reviewer was reading is not reviewed.
           now => (now.isDirty && from === now.edits ? { ...now, reviewed: now.rounds, isDirty: false } : now),
@@ -281,33 +356,47 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Edits made up to the moment a review began, by reviewer.
+  // Edits made up to the moment a member began. Its start can come before the
+  // member is on the list, so all are noted and the role is looked at in the end.
   const reviews = new Map<string, number>()
+
+  // A role can be started from the turn after it was registered, and the turn's
+  // first request does not wait for `turn.start`, so the chat is brought up to
+  // date while its prompt is on the way in.
+  on('prompt.submit', async ($, e, next) => {
+    await quietly(() => prepare($))
+
+    return next(e)
+  })
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId !== undefined) {
+      const { agentId } = e
       await quietly(async () => {
-        const isReviewer = (await getMembers($)).some(one => one.id === e.agentId && one.role === 'reviewer')
-        if (isReviewer) reviews.set(e.agentId ?? '', (await getStats($)).edits)
+        reviews.set(agentId, (await getStats($)).edits)
       })
 
       return next(e)
     }
-    await quietly(async () => {
-      await settle($)
-      await pickUp($)
-      await tell($)
-      await setStats($, now => ({ ...now, isTurnCounted: false }))
-    })
+    // A turn nobody typed (a finished sub-agent's notice) comes without a prompt.
+    await quietly(() => prepare($))
+    await quietly(() => setStats($, now => ({ ...now, isTurnCounted: false })))
 
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
+      await quietly(() => identify($))
       await quietly(() => reconcile($))
       await quietly(() => leaveRecord($))
     }
+
+    return next(e)
+  })
+
+  on('session.end', (_, e, next) => {
+    noteEnd(e.sessionId, e.reason)
 
     return next(e)
   })
