@@ -14,6 +14,7 @@ import {
   isOwnDue,
   isOurs,
   isWaiting,
+  notLower,
   readAnswer,
   readOwn,
   toStore,
@@ -26,13 +27,16 @@ const LEASE = 'usage:lease'
 const TRIES = 8
 
 /** Answers whether there was anything to save. */
-async function changeHistory($: EngineInterface, change: (now: History) => History): Promise<boolean> {
+async function changeHistory(
+  $: EngineInterface,
+  change: (history: History, now: number) => History,
+): Promise<boolean> {
   for (let n = 0; n < TRIES; n += 1) {
     const held = await $.store.get(WEEKS, { isVersioned: true })
     // Better no new number than the old ones gone.
     if (!isOurs(held.value)) throw new Error('the stored usage history does not read, so it was left alone')
     const old = cleanHistory(held.value)
-    const next = change(old)
+    const next = change(old, await $.clock.now())
     if (next === old) return false
     const { isSet } = await $.store.set(WEEKS, toStore(held.value, next), { ifVersion: held.version })
     if (isSet) return true
@@ -86,7 +90,11 @@ async function hasTool($: EngineInterface): Promise<boolean> {
 
 /** Null when it takes over a minute: an answer that never comes must not end all reading here. */
 async function inTime<T>($: EngineInterface, work: Promise<T>): Promise<T | null> {
-  return Promise.race([work, $.clock.sleep(MINUTE).then(() => null)])
+  // A timer, not a sleep: a sleep would count against the time a press may take.
+  return new Promise((done, fail) => {
+    const timer = $.clock.after(MINUTE, () => done(null))
+    work.then(done, fail).finally(() => timer.cancel())
+  })
 }
 
 async function askTool($: EngineInterface): Promise<Reading> {
@@ -143,7 +151,8 @@ export async function readUsage(
     let isSaved = false
     try {
       isSaved =
-        reading.kind === 'windows' && (await changeHistory($, one => withReading(one, reading.windows, at)))
+        reading.kind === 'windows' &&
+        (await changeHistory($, (one, late) => withReading(one, reading.windows, at, late)))
     } catch (error) {
       await settleLease($, by, { failed: at, why: '' })
       throw error
@@ -165,12 +174,15 @@ export async function readUsage(
 export async function keepOwn(
   $: EngineInterface,
   limits: readonly { kind: string; percentUsed: number; resetsAt?: string }[],
+  isNew: boolean,
 ): Promise<void> {
   const windows = readOwn(limits)
   if (windows.length === 0) return
   const now = await $.clock.now()
   if (!isOwnDue((await getUsage($)).history, now) || (await isRun($))) return
-  await changeHistory($, one => (isOwnDue(one, now) ? withReading(one, windows, now) : one))
+  await changeHistory($, one =>
+    isOwnDue(one, now) ? withReading(one, isNew ? windows : notLower(one, windows), now) : one,
+  )
   await refreshUsage($)
 }
 

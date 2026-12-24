@@ -53,7 +53,7 @@ Good to know:
 - "Everyone else" covers the built-in agent types only. Agents you wrote yourself keep their own model, unless you make a role with the same name.
 - Workflow agents are counted but not limited.
 - If the plugin cannot read your strategy, it refuses new sub-agents rather than letting them run without your limits. Turning the plugin off lifts that.
-- Usage is read about once an hour while a chat is open. The Fable number comes from the desktop app; in a terminal alone you see all models only.
+- Usage is read after an answer and about once an hour while a chat runs. The desktop app puts idle chats to sleep, and nothing is read then. The Fable number comes from the desktop app; in a terminal alone you see all models only.
 - Changing the main chat's own model is left to the app and its own confirmation.
 
 ## What it stores

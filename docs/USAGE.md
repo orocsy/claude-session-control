@@ -6,7 +6,7 @@ A third tab in the panel, after "Now" and "Team strategy". It shows this week's 
 
 1. 面板多一个“用量”页：本周两个百分比和重置时间，下面是过去每一周。
 2. Claude 自己不留过去的数据，所以从装上插件那天开始记，之前的补不回来。
-3. 只要有会话开着，大约每小时读一次，空闲时也读。
+3. 用 Claude 时，回答后和大约每小时读一次。会话休眠或关掉后不读。
 4. 每周的结果是重置前最后一次读到的数，旁边写着什么时候读的。之后的用量没有算进去。
 5. 只存在这台电脑上，不会自动删。大视图里可以移除某一周。
 
@@ -25,8 +25,9 @@ Past weeks              All models  Fable  Last read
 10–17 Dec  █████████░          91%    77%  Thu 07:55
 3–10 Dec   █████░░░░░          55%    30%  Mon 21:40
 Use after the last reading is not counted.
-Read about once an hour while a chat is open, also when it
-is idle. Kept on this computer only, since 24 Dec. [All weeks]
+Read after an answer and about once an hour while a chat runs,
+not while it sleeps or is closed. Kept on this computer only,
+since 24 Dec. [All weeks]
 ```
 
 ```
@@ -41,12 +42,12 @@ Fable     ████████░░░░░░░░░░░░  41%
 12/17–12/24  ████████░░      82%    64%  周四 07:52
 12/3–12/10   █████░░░░░      55%    30%  周一 21:40
 最后一次读取之后的用量没有算进去。
-只要有会话开着，大约每小时读一次，空闲时也读。
+用 Claude 时，回答后和大约每小时读一次。会话休眠或关掉后不读。
 只存在这台电脑上，从 12 月 24 日开始记。  [所有周]
 ```
 
 - The usage is the account's, not a chat's. On this tab the top bar says "All chats and projects" in place of the project and chat title, also when another chat is on show.
-- The side pane shows the 8 newest past weeks, with "All models" and the newest model window. "All weeks" opens the large view: every week, every model window, and "Remove…" on each past week.
+- The side pane shows the 8 newest past weeks, with "All models" and the newest model window. "All weeks" opens the large view: every week, as many model windows as fit (a line says how many more there are), and "Remove…" on each past week.
 - In the large view this tab hides the chat list and uses the full width.
 - A past week has one bar, for all models. A bar turns to the warning colour from 90%. Dates and times are local; a week is named by the 7 days that end at its reset.
 
@@ -63,7 +64,7 @@ Fable     ████████░░░░░░░░░░░░  41%
 
 - Id: the text after the last "·" of the label (the whole label if there is none), in lower case. It is `all` only when it holds the word "all", 所有 or 全部. `all` is shown in the panel's own words; any other window under its own text.
 - A window is taken when its label says it is weekly ("week", 周), when its reset is more than 6 hours ahead, or when the week it would join already holds its id. So a 5-hour window is never stored. Source B names its kind, so its weekly number is always taken. A window without a reset time is skipped.
-- When some windows of a reading are named weekly, the others are left out.
+- Of two windows with the same id where one is named weekly, the other is left out.
 - Two taken windows with the same id in one reading: neither is saved. A model window that is new has "—" in earlier weeks; one that is gone has "—" from then on.
 
 **Reading.** Two sources, one shape.
@@ -72,6 +73,7 @@ Fable     ████████░░░░░░░░░░░░  41%
 - **B, the plugin's own measure** (`session.measure`, kind `seven_day`): `all` only. Used where A is missing or denied: the terminal, VS Code.
 - Every open chat looks every 15 seconds, on the timer the plugin already runs. A reading by A is **due** when A last saved 60 minutes ago or more, when the reset is 1 to 10 minutes away and A saved nothing inside those 10 minutes, or when the newest week ended 2 minutes ago or more and A has not saved since. A's last save is kept as `read` in `usage:lease`; B never changes it. Opening the tab reads when the newest is 5 minutes old; Refresh when it is 1 minute old.
 - Of many chats, one reads: the chat that first sets `usage:lease` by compare-and-set. A claim holds for 2 minutes. The hour counts from A's last save, so a chat that claims and then closes loses nothing. A save or a failure ends the claim. A try that saves nothing, for any reason, counts as failed: the next waits 10 minutes, 2 minutes when the reset is under 10 minutes away, 60 minutes when limits do not apply. Refresh does not wait.
+- The desktop app puts an idle chat to sleep: after about half an hour, or sooner when the computer is short of memory. Nothing is read then. So A also reads a second after a chat's turn ends, when its last save is 10 minutes old or more, and as soon as a chat wakes when a reading is due.
 - B takes no lease. It saves `all` only when the newest saved `all` is 60 minutes old, or when the reset is 1 to 10 minutes away and no `all` was saved inside those 10 minutes. It never holds back a Fable reading. An idle chat reads nothing through B, and where only B works the page says "Read after an answer, about once an hour." / "有新回答时读，大约每小时一次。" A run without a person in it (`claude -p`, a child run) never reads.
 - Nothing runs while no chat is open or the computer sleeps. The "Last read" column is how that shows: it is the time of the week's all-models number. A model number read more than an hour before it gets "*" and a line below: "* Fable read Mon 09:10" / "* Fable 是周一 09:10 读的".
 
@@ -110,7 +112,7 @@ In "New week" the week just ended is already the first row under Past. In "Faile
 1. Week rule: same reset joins; a reset 2 hours off opens a week; an early reset; two accounts in turn; a lower reading wins; the overlap mark stays after the old reset has passed.
 2. Around the reset: a reading with a past reset, and one 30 seconds before it, change nothing; a 0% reading for the next reset opens the new week and leaves the old number.
 3. Windows: English and Chinese labels give the same ids; an unknown model becomes its own id and never `all`; "Small" is not `all`; two `all` windows save neither; a 5-hour window is never stored, also 5 h 1 min ahead, or when it ends within an hour of the weekly reset.
-4. Due: 59 and 60 minutes; the last 10 minutes read once; an idle chat reads on the timer; a child run and `claude -p` never do.
+4. Due: 59 and 60 minutes; the last 10 minutes read once; an idle chat reads on the timer until it sleeps; a turn's end reads after 10 minutes; a child run and `claude -p` never do.
 5. Lease: two chats at the same tick make one reading; a claim that is never followed by a save runs out after 2 minutes; a failed try waits 10 minutes; Refresh does not.
 6. Sources: a denied tool falls to B; B does not save while A's reading is fresh; B's save leaves Fable and its time alone; the "*" line.
 7. Every state, on the desktop, terminal and VS Code element sets, 60 columns wide, in both languages; the top bar on this tab; 8 rows in the pane, all in the large view.

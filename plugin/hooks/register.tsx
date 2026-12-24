@@ -25,6 +25,7 @@ import {
 import { prune } from './data'
 import type { Verdict } from './guard'
 import { keepOwn, readUsage } from './meter'
+import { MINUTE } from './usage'
 import { PREFIX, judge } from './guard'
 import { drawBand, drawPane } from './pane'
 import { inForce, isEmpty } from './plan'
@@ -363,7 +364,7 @@ export const register: Register = on => {
   })
 
   on('session.measure', async ($, e, next) => {
-    await quietly(() => keepOwn($, e.rateLimits))
+    await quietly(() => keepOwn($, e.rateLimits, e.changed.includes('rateLimits')))
 
     return next(e)
   })
@@ -422,6 +423,8 @@ export const register: Register = on => {
       await quietly(() => identify($))
       await quietly(() => reconcile($))
       await quietly(() => leaveRecord($))
+      // The app puts an idle chat to sleep, so what this turn used is read now.
+      $.clock.after(1000, () => quietly(() => readUsage($, 10 * MINUTE)))
     }
 
     return next(e)

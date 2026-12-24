@@ -218,6 +218,9 @@ export async function usagePage($: EngineInterface, page: Page): Promise<RenderE
         {older.map(text => (
           <Text dimColor>{text}</Text>
         ))}
+        {isFull && rows.length > 0 && every.length > columns.length && (
+          <Text dimColor>{say(lang, 'uHidden', every.length - columns.length)}</Text>
+        )}
         {rows.length > 0 && <Text dimColor>{say(lang, 'uNot')}</Text>}
         {history.weeks.length > 0 && (
           <Text dimColor>{say(lang, source === 'own' ? 'uHowOwn' : 'uHow', day(lang, since))}</Text>

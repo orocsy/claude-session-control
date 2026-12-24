@@ -71,14 +71,17 @@ export const readOwn = (
     return [{ id: 'all', label: '', p: Math.round(one.percentUsed), reset, isWeekly: true }]
   })
 
+const isCount = (value: unknown): boolean =>
+  isObject(value) && typeof value.p === 'number' && num(value.at) > 0
+
 const weekOf = (one: unknown): Week | null => {
   if (!isObject(one) || num(one.reset) === 0 || !isObject(one.w)) return null
-  const isRead = Object.values(one.w).every(
-    value => isObject(value) && typeof value.p === 'number' && num(value.at) > 0,
-  )
+  const w = Object.entries(one.w).filter(([, value]) => isCount(value))
 
   // Fields a later version added stay in it.
-  return isRead && Object.keys(one.w).length > 0 ? ({ ...one, from: num(one.from) } as unknown as Week) : null
+  return w.length === 0
+    ? null
+    : ({ ...one, from: num(one.from), w: Object.fromEntries(w) } as unknown as Week)
 }
 
 /** Whether this version may write over what is stored: nothing yet, or its own kind. */
@@ -100,10 +103,19 @@ export const cleanHistory = (raw: unknown): History => {
 }
 
 /** What to store: the new history, with everything beside it that this version cannot read. */
-export const toStore = (raw: unknown, next: History): object =>
-  isObject(raw) && Array.isArray(raw.weeks)
-    ? { ...raw, ...next, weeks: [...next.weeks, ...raw.weeks.filter((one: unknown) => weekOf(one) === null)] }
-    : next
+export const toStore = (raw: unknown, next: History): object => {
+  if (!isObject(raw) || !Array.isArray(raw.weeks)) return next
+  const stored: unknown[] = raw.weeks
+  const whole = next.weeks.map(week => {
+    const old = stored.find(one => isObject(one) && one.reset === week.reset && weekOf(one) !== null)
+    const odd =
+      isObject(old) && isObject(old.w) ? Object.entries(old.w).filter(([, value]) => !isCount(value)) : []
+
+    return odd.length === 0 ? week : { ...week, w: { ...Object.fromEntries(odd), ...week.w } }
+  })
+
+  return { ...raw, ...next, weeks: [...whole, ...stored.filter(one => weekOf(one) === null)] }
+}
 
 // A time ahead of now was written while the clock was wrong: it counts for nothing.
 const past = (at: number, now: number): number => (at > now + MINUTE ? 0 : at)
@@ -124,14 +136,18 @@ const weekFor = (weeks: readonly Week[], reset: number): Week | undefined =>
     .filter(one => Math.abs(one.reset - reset) <= HOUR)
     .sort((a, b) => Math.abs(a.reset - reset) - Math.abs(b.reset - reset))[0]
 
-/** Lays a reading over the history. The same history comes back when nothing in it counts. */
-export const withReading = (history: History, windows: readonly Window[], at: number): History => {
-  // Where some are named weekly, the others (five hours) are not.
-  const hasWeekly = windows.some(one => one.isWeekly)
+/**
+ * Lays a reading taken at `at` over the history, at `now`. The same history
+ * comes back when nothing in it counts.
+ */
+export const withReading = (history: History, windows: readonly Window[], at: number, now = at): History => {
+  // Of two with one name, the one named weekly is meant, not the five hours.
+  const isShort = (one: Window): boolean =>
+    !one.isWeekly && windows.some(other => other.isWeekly && other.id === one.id)
   const taken = windows.filter(
     one =>
       one.reset - at >= MINUTE &&
-      (one.isWeekly || !hasWeekly) &&
+      !isShort(one) &&
       (one.isWeekly ||
         one.reset - at > 6 * HOUR ||
         weekFor(history.weeks, one.reset)?.w[one.id] !== undefined),
@@ -150,13 +166,17 @@ export const withReading = (history: History, windows: readonly Window[], at: nu
       continue
     }
     // A slower chat's save does not put an older number over a newer one.
-    if (past(old.w[id]?.at ?? 0, at) > at) continue
+    if (past(old.w[id]?.at ?? 0, now) > at) continue
     isChanged = true
     weeks = weeks.map(one => (one === old ? { ...one, w: { ...one.w, [id]: { p, at } } } : one))
   }
 
   return isChanged ? { v: 1, names, weeks } : history
 }
+
+/** Own numbers without those lower than the week already has: said again, they may be hours old. */
+export const notLower = (history: History, windows: readonly Window[]): Window[] =>
+  windows.filter(one => one.p >= (weekFor(history.weeks, one.reset)?.w[one.id]?.p ?? 0))
 
 export const lastRead = (week: Week): number => Math.max(...Object.values(week.w).map(one => one.at))
 

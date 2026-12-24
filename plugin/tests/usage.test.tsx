@@ -15,6 +15,8 @@ import {
   isDue,
   isOverlapped,
   isWaiting,
+  notLower,
+  toStore,
   readAnswer,
   readOwn,
   split,
@@ -126,6 +128,34 @@ test('of two weeks read at once, the one for all models is this week', async () 
   expect(split(now, NOW).current?.reset).toBe(RESET)
 })
 
+test('a model not named weekly is kept beside those that are', async () => {
+  const opus = { ...win('opus', 7), isWeekly: false }
+  expect(Object.keys(withReading(NO_HISTORY, [...both(1, 2), opus], NOW).weeks[0]?.w ?? {})).toContain('opus')
+})
+
+test('one number that does not read hides neither its week nor itself', async () => {
+  const raw = {
+    v: 1,
+    names: {},
+    weeks: [{ reset: RESET, from: NOW, w: { all: { p: 5, at: NOW }, odd: 'x' } }],
+  }
+  const next = withReading(cleanHistory(raw), both(6, 7), NOW + HOUR)
+  expect(next.weeks).toHaveLength(1)
+  expect(toStore(raw, next)).toMatchObject({ weeks: [{ w: { all: { p: 6 }, fable: { p: 7 }, odd: 'x' } }] })
+  expect(toStore(raw, NO_HISTORY)).toMatchObject({ weeks: [] })
+})
+
+test('a slow save does not take a newer number for a wrong clock', async () => {
+  const now = withReading(NO_HISTORY, both(9, 9), NOW + 2 * MINUTE)
+  expect(withReading(now, both(3, 3), NOW, NOW + 2 * MINUTE)).toBe(now)
+})
+
+test('a number said again does not lower the week', async () => {
+  const now = withReading(NO_HISTORY, both(9, 9), NOW)
+  expect(notLower(now, [win('all', 8)])).toEqual([])
+  expect(notLower(now, [win('all', 9)])).toHaveLength(1)
+})
+
 test('times from a clock that ran ahead count for nothing', async () => {
   const ahead = withReading(NO_HISTORY, both(9, 9), NOW + 24 * HOUR)
   expect(withReading(ahead, both(3, 3), NOW).weeks[0]?.w.all).toEqual({ p: 3, at: NOW })
@@ -151,11 +181,11 @@ test('a reading is due hourly, as the week ends, and soon after', async () => {
 })
 
 const START = { cwd: '/work/shop', surface: 'desktop', isInteractive: true } as const
-const own = ($: Engine, p: number) =>
+const own = ($: Engine, p: number, isNew = false) =>
   $.session.measure({
     context: { tokens: 0, windowTokens: 1, percentUsed: 0 },
     rateLimits: [{ kind: 'seven_day', percentUsed: p, resetsAt: new Date(RESET).toISOString() }],
-    changed: ['context'],
+    changed: [isNew ? 'rateLimits' : 'context'],
   } as never)
 const weeksIn = (stored: Map<string, unknown>) =>
   (stored.get('usage:weeks') as History | undefined)?.weeks ?? []
@@ -249,6 +279,32 @@ describe('an open chat', () => {
     await clock.advance(11 * MINUTE)
     expect(of('usage')).toHaveLength(2)
     expect(weeksIn(stored)).toHaveLength(1)
+  })
+
+  test('gives way to a chat that claims at the same moment', async ($, on) => {
+    const { state, clock, of, put } = world(on)
+    state.usage = answer(1, 1)
+    await $.session.start(START)
+    await clock.advance(14_000)
+    state.onSave = () => put('usage:lease', { ...NO_LEASE, by: 'other', until: NOW + 2 * MINUTE })
+    await clock.advance(MINUTE)
+    expect(of('usage')).toHaveLength(0)
+  })
+
+  test('reads what a turn used once it ends, when the last reading is ten minutes old', async ($, on) => {
+    const { state, clock, of } = world(on)
+    state.usage = answer(1, 1)
+    await $.session.start(START)
+    await clock.advance(15_000)
+    const end = async () => {
+      await $.turn.complete({ reason: 'answer' } as never)
+      await clock.advance(2000)
+    }
+    await end()
+    expect(of('usage')).toHaveLength(1)
+    await clock.advance(10 * MINUTE)
+    await end()
+    expect(of('usage')).toHaveLength(2)
   })
 
   test('waits ten minutes after a failure', async ($, on) => {
@@ -408,3 +464,15 @@ for (const lang of ['zh', 'en'] as const)
     expect(await has(t ? /新的一周，还没读到/ : /New week, not read yet/)).toBe(true)
     await ui.unmount()
   })
+
+test('the large view in a narrow window says what it leaves out, and keeps Remove', async ($, on) => {
+  world(on, { store: { 'usage:weeks': LONG } })
+  await $.session.start(START)
+  const pane = PANE('full')
+  const ui = await $.ui.mount({ ...pane, props: { ...pane.props, bodyColumns: 60 }, surface: 'terminal' })
+  await ui.press({ key: 'tab-usage' })
+  expect(await ui.find({ type: 'Text', text: /shows 1 more/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Opus$/ })).toBe(undefined)
+  expect(await ui.findAll({ type: 'Button', text: /Remove/ })).toHaveLength(12)
+  await ui.unmount()
+})
