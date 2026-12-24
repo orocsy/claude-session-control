@@ -6,6 +6,7 @@ import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 import type { ChatRow, Entry, Member, Sheet, View } from '../types'
 import {
   apply,
+  attempt,
   bandText,
   clearChat,
   compactChat,
@@ -49,7 +50,10 @@ import {
   toggleWay,
   waysOn,
 } from './plan'
+import { forgetWeek, readUsage } from './meter'
 import { typeOf } from './roles'
+import { MINUTE } from './usage'
+import { dayAndTime, usagePage, weekName } from './usagepage'
 import {
   NO_STATS,
   getChats,
@@ -129,11 +133,7 @@ type Draw = {
 function press($: EngineInterface, work: () => Promise<unknown>): () => Promise<void> {
   return async () => {
     keepTyped()
-    try {
-      await work()
-    } catch (error) {
-      await setView($, { sheet: null, toast: say(await getLang($), 'tFailed', String(error)) })
-    }
+    await attempt($, work)
   }
 }
 
@@ -745,7 +745,8 @@ async function isHeldBack($: EngineInterface): Promise<boolean> {
 }
 
 async function goTo($: EngineInterface, key: string | null): Promise<void> {
-  if (!(await isHeldBack($))) await viewChat($, key)
+  if (await isHeldBack($)) return
+  await viewChat($, key)
 }
 
 async function runningIn($: EngineInterface, draw: Draw): Promise<string[]> {
@@ -941,6 +942,22 @@ async function sheetScreen(
         close,
         go('yes', () => remindChat($)),
       ])
+    case 'forget': {
+      const week = weekName(lang, sheet.reset)
+
+      return page(
+        say(lang, 'uForgetTitle', week),
+        [say(lang, 'uForgetEnd', dayAndTime(lang, sheet.reset)), say(lang, 'uForget1')],
+        null,
+        [
+          close,
+          go('uForgetGo', async () => {
+            await forgetWeek($, sheet.reset)
+            await setView($, { sheet: null, toast: say(lang, 'uForgot', week) })
+          }),
+        ],
+      )
+    }
     case 'mainModel':
       return page(say(lang, 'mainModelTitle'), words('mainModel1', 'mainModel2', 'mainOnly'), null, [
         <Button key="cancel" label={say(lang, 'gotIt')} onPress={() => openSheet($, null)} />,
@@ -1023,37 +1040,45 @@ export async function drawPane($: EngineInterface, e: PaneInput): Promise<Render
       key={`tab-${id}`}
       label={say(lang, word)}
       {...(view.tab === id ? { variant: 'primary' as const } : {})}
-      onPress={press($, () => setView($, { tab: id, sheet: null, toast: '' }))}
+      onPress={press($, async () => {
+        await setView($, { tab: id, sheet: null, toast: '' })
+        if (id === 'usage') await readUsage($, 5 * MINUTE)
+      })}
     />
   )
   const body = (
     <Box flexDirection="column" gap={1} flexGrow={1}>
-      <Box flexDirection="column">
-        <Box flexDirection="row" justifyContent="space-between" gap={1} flexWrap="wrap">
-          <Text bold inverse={!isHere}>
-            {project} › {title}
-          </Text>
-          <Text {...(isHere ? { color: 'success' } : { color: 'warning' })}>
-            {say(lang, isHere ? 'here' : 'other')}
-          </Text>
-        </Box>
-        {!isHere && <Text dimColor>{say(lang, 'otherLine')}</Text>}
-        {!isHere && (
-          <Box flexDirection="row" gap={1}>
-            <Button key="go-here" label={say(lang, 'goHere')} onPress={press($, () => goTo($, null))} />
-            {me?.canOpenBeside === true && row.host !== null && row.state !== 'stopped' && (
-              <Button
-                key="beside"
-                label={say(lang, 'openBeside')}
-                onPress={press($, () => openBeside($, row.host ?? ''))}
-              />
-            )}
+      {view.tab === 'usage' ? (
+        <Text bold>{say(lang, 'uScope')}</Text>
+      ) : (
+        <Box flexDirection="column">
+          <Box flexDirection="row" justifyContent="space-between" gap={1} flexWrap="wrap">
+            <Text bold inverse={!isHere}>
+              {project} › {title}
+            </Text>
+            <Text {...(isHere ? { color: 'success' } : { color: 'warning' })}>
+              {say(lang, isHere ? 'here' : 'other')}
+            </Text>
           </Box>
-        )}
-      </Box>
+          {!isHere && <Text dimColor>{say(lang, 'otherLine')}</Text>}
+          {!isHere && (
+            <Box flexDirection="row" gap={1}>
+              <Button key="go-here" label={say(lang, 'goHere')} onPress={press($, () => goTo($, null))} />
+              {me?.canOpenBeside === true && row.host !== null && row.state !== 'stopped' && (
+                <Button
+                  key="beside"
+                  label={say(lang, 'openBeside')}
+                  onPress={press($, () => openBeside($, row.host ?? ''))}
+                />
+              )}
+            </Box>
+          )}
+        </Box>
+      )}
       <Box flexDirection="row" gap={1} flexWrap="wrap">
         {tab('now', 'now')}
         {tab('plan', 'plan')}
+        {tab('usage', 'usage')}
         {!isFull && (
           <Button key="open-all" label={say(lang, 'openAll')} onPress={press($, () => openPane($, true))} />
         )}
@@ -1064,7 +1089,9 @@ export async function drawPane($: EngineInterface, e: PaneInput): Promise<Render
         ? await sheetScreen($, draw, view.sheet, title)
         : view.tab === 'now'
           ? await nowScreen($, draw, row)
-          : await planScreen($, draw)}
+          : view.tab === 'usage'
+            ? await usagePage($, { kit, lang, isFull, surface: e.surface, width: e.props.bodyColumns })
+            : await planScreen($, draw)}
       {view.sheet === null && view.tab === 'plan' && count > 0 && (
         <Box flexDirection="row" justifyContent="space-between" gap={1} flexWrap="wrap">
           <Text bold>{say(lang, 'pending', count)}</Text>
@@ -1092,7 +1119,8 @@ export async function drawPane($: EngineInterface, e: PaneInput): Promise<Render
     </Box>
   )
 
-  return isFull ? (
+  // The usage is no chat's own, so that page has no list of chats beside it.
+  return isFull && view.tab !== 'usage' ? (
     <Box flexDirection="row" gap={2}>
       {chatList($, draw, rows, row?.key ?? me?.chat ?? '')}
       {body}

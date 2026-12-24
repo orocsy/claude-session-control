@@ -17,7 +17,7 @@ import {
   writeRecord,
 } from './data'
 import type { Layers, Pending, Scope } from './plan'
-import { changes, inForce, isEmpty, toTokens, undoing } from './plan'
+import { changes, inForce, isEmpty, toTokens, undoing, withFirstLimits } from './plan'
 import { syncRoles, typeOf } from './roles'
 import {
   NO_STATS,
@@ -66,6 +66,15 @@ export const quietly = async (work: () => Promise<unknown>): Promise<void> => {
     failures.push(String(error))
   }
 }
+/** Does what a button asked. A press that fails says so in the panel. */
+export async function attempt($: EngineInterface, work: () => Promise<unknown>): Promise<void> {
+  try {
+    await work()
+  } catch (error) {
+    await setView($, { sheet: null, toast: say(await getLang($), 'tFailed', String(error)) })
+  }
+}
+
 /** The last few, for `/strategy` to show: a count that stopped should not stop unseen. */
 export const failures: string[] = []
 
@@ -243,7 +252,7 @@ export async function edit(
 ): Promise<void> {
   const layers = await shownLayers($)
   const { scope } = await getView($)
-  await setPending($, pending => ({ ...change(layers, pending, scope) }))
+  await setPending($, now => ({ ...withFirstLimits(layers, now, change(layers, now, scope), scope) }))
 }
 
 async function afterChange($: EngineInterface): Promise<void> {
@@ -255,12 +264,20 @@ async function afterChange($: EngineInterface): Promise<void> {
   const at = await target($)
   if (!at.isHere) {
     const fresh = await readLayers($, at.project, at.chat)
+    // Another chat may have been opened while this one was read.
+    if ((await target($)).chat !== at.chat) return
     await setOthers($, () => ({ project: { ...fresh.project }, chat: { ...fresh.chat } }))
   }
 }
 
 export async function apply($: EngineInterface): Promise<void> {
   const lang = await getLang($)
+  // Open changes keep the panel on their chat and scope. Once they are taken it can
+  // move on, so where they go is settled before.
+  const { scope } = await getView($)
+  const at = await target($)
+  const layers = await shownLayers($)
+  const key = scope === 'project' ? projectKey(at.project) : chatKey(at.chat)
   let pending: Pending = {}
   // Taken in one step, so a second press finds nothing left to apply.
   await setPending($, now => {
@@ -269,15 +286,14 @@ export async function apply($: EngineInterface): Promise<void> {
     return {}
   })
   if (Object.keys(pending).length === 0) return
-  const { scope } = await getView($)
-  const at = await target($)
-  const count = changes(await shownLayers($), pending, scope).length
-  const key = scope === 'project' ? projectKey(at.project) : chatKey(at.chat)
+  const count = changes(layers, pending, scope).length
   try {
     const { before, after } = await changeLayer($, key, () => pending)
     await setUndo($, () => ({ scope, key, before: { ...before }, after: { ...after }, owner: at.chat }))
   } catch (error) {
-    await setPending($, now => ({ ...pending, ...now }))
+    // Open again, but never on another chat or scope than the one they were made for.
+    const isStill = (await target($)).chat === at.chat && (await getView($)).scope === scope
+    if (isStill) await setPending($, now => ({ ...pending, ...now }))
     throw error
   }
   await setView($, { sheet: null, editing: null, toast: say(lang, 'tApplied') })

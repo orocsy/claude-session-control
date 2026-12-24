@@ -147,6 +147,11 @@ async function isInside($: EngineInterface): Promise<boolean> {
   return Boolean(await $.env.get('CLAUDE_CODE_CHILD_SESSION'))
 }
 
+/** A run without a person in it: no chat to list, and none that reads the usage. */
+export async function isRun($: EngineInterface): Promise<boolean> {
+  return (await isInside($)) || (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) === 'sdk-cli'
+}
+
 export async function whoAmI($: EngineInterface): Promise<Me> {
   const sessionId = await $.session.id()
   // The desktop app's id outlives a clear, so the chat keeps its exceptions.
@@ -191,8 +196,7 @@ const recordOf = (value: unknown): ChatRecord | null =>
     : null
 
 export async function writeRecord($: EngineInterface, chat: string, record: ChatRecord): Promise<void> {
-  // A run without a person in it is no chat to list.
-  if ((await isInside($)) || (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) === 'sdk-cli') return
+  if (await isRun($)) return
   await $.store.set(recordKey(chat), record)
 }
 

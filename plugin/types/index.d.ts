@@ -74,9 +74,10 @@ export type ChatRow = {
 export type Sheet =
   | { kind: 'plan' | 'compact' | 'clear' | 'remind' | 'mainModel' | 'mainEffort' }
   | { kind: 'stop' | 'message' | 'model'; id: string }
+  | { kind: 'forget'; reset: number }
 
 export type View = {
-  tab: 'now' | 'plan'
+  tab: 'now' | 'plan' | 'usage'
   scope: 'project' | 'chat'
   /** The other chat on show; null for this one. */
   viewed: string | null
@@ -89,6 +90,23 @@ export type View = {
   /** How many roles were added: the fields for a new one start empty after each. */
   added: number
   toast: string
+}
+
+/** One week of plan usage: a number per window (`all`, `fable`), each with the time it was read. */
+export type Week = { reset: number; from: number; w: Record<string, { p: number; at: number }> }
+
+export type History = { v: 1; names: Record<string, string>; weeks: Week[] }
+
+/** Who reads now and until when, when the last reading and the last failure were, and why. */
+export type Lease = { by: string; until: number; read: number; failed: number; why: '' | 'none' }
+
+export type Usage = {
+  history: History
+  lease: Lease
+  /** Where this chat can read: the desktop app's tool, or only Claude Code's own number. */
+  source: '' | 'app' | 'own'
+  /** Moves while the page is on show, so its times stay right. */
+  minute: number
 }
 
 export type Undo = {
@@ -118,6 +136,7 @@ declare module 'claude-code' {
       chats: Shaped<ChatRow[]>
       view: Shaped<View>
       undo: Shaped<Undo | null>
+      usage: Shaped<Usage>
       setup: Shaped<Setup | null>
       told: string
       isRoomAsked: boolean

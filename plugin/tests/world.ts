@@ -5,7 +5,14 @@ import type { On } from 'claude-code'
 import { mock } from 'claude-code/testing'
 
 type AgentStatus = 'running' | 'completed' | 'killed' | 'failed'
-export type Agent = { id: string; type: string; status: AgentStatus; model: string; tokenCount: number }
+export type Agent = {
+  id: string
+  type: string
+  status: AgentStatus
+  model: string
+  tokenCount: number
+  parentId?: string
+}
 
 export const PROJECT = 'project:/work/shop'
 export const CHAT = 'chat:local_here'
@@ -58,14 +65,21 @@ export const world = (
     isStoreFull: false,
     /** How many of the next looks at the agent list never come back. */
     lostLists: 0,
+    /** What the app's usage tool answers; without it the tool is not there. */
+    usage: undefined as string | undefined,
+    isUsageDenied: false,
+    isUsageLost: false,
+    /** Runs once, right before the next save: another chat is quicker. */
+    onSave: undefined as (() => void) | undefined,
     /** While set, looks at the agent list wait for it; `waiting` counts them. */
     listGate: undefined as Promise<void> | undefined,
     waiting: 0,
     /** The box cannot be read, as where an app draws it itself. */
     isBoxHidden: false,
-    /** What happens in a member before its start has answered. */
+    /** Runs once: what happens in a member before its start has answered. */
     onSpawn: undefined as ((id: string) => Promise<unknown>) | undefined,
-
+    /** A member is not on the list before its start has answered. */
+    isListedLate: false,
     resolved: 'claude-opus-5-6',
   }
 
@@ -82,6 +96,9 @@ export const world = (
   })
   on('store.set', (_, e) => {
     if (state.isStoreFull) throw new Error('disk full')
+    const quicker = state.onSave
+    state.onSave = undefined
+    quicker?.()
     const version = versions.get(e.key) ?? 0
     if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
     stored.set(e.key, JSON.parse(JSON.stringify(e.value)))
@@ -133,7 +150,12 @@ export const world = (
   }))
   on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
   on('tool.list', () => ({
-    value: [{ name: 'mcp__ccd_window__open_session_in', description: '', mcp: true }],
+    value: [
+      { name: 'mcp__ccd_window__open_session_in', description: '', mcp: true },
+      ...(state.usage === undefined
+        ? []
+        : [{ name: 'mcp__ccd_session_mgmt__get_usage', description: '', mcp: true }]),
+    ],
   }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('command.run', (_, e) => {
@@ -177,15 +199,36 @@ export const world = (
     const model = e.model === undefined ? e.parentModel : `claude-${e.model}-5-5`
     if (state.spawnDeny !== undefined) return { deny: state.spawnDeny }
     const old = agents.find(one => one.id === id)
-    if (old === undefined) agents.push({ id, type: e.subagentType, status: 'running', model, tokenCount: 0 })
-    else old.status = 'running'
+    const list = (): void => {
+      if (old !== undefined) old.status = 'running'
+      else
+        agents.push({
+          id,
+          type: e.subagentType,
+          status: 'running',
+          model,
+          tokenCount: 0,
+          ...(e.parentAgentId === undefined ? {} : { parentId: e.parentAgentId }),
+        })
+    }
+    const isLate = state.isListedLate
+    if (!isLate) list()
     calls.push({ what: 'spawn', type: e.subagentType, model: e.model })
-    await state.onSpawn?.(id)
+    const inside = state.onSpawn
+    state.onSpawn = undefined
+    await inside?.(id)
+    if (isLate) list()
 
     return { model, agentId: id }
   })
   on('agent.report', (_, e) => ({ text: e.text }))
-  on('tool.call', (_, e) => {
+  on('tool.call', async (_, e) => {
+    if (String(e.tool).endsWith('get_usage')) {
+      calls.push({ what: 'usage' })
+      if (state.isUsageLost) await new Promise(() => {})
+
+      return { result: state.usage ?? '', text: state.usage ?? '' }
+    }
     calls.push({ what: 'tool', tool: String(e.tool), input: { ...e } })
     if (String(e.tool) === 'TaskStop') {
       if (state.stopDeny !== undefined) return { deny: state.stopDeny }
@@ -195,7 +238,10 @@ export const world = (
 
     return { result: {} }
   })
-  on('tool.check', () => ({ decision: 'allow' }))
+  on('tool.check', (_, e) => ({
+    decision: state.isUsageDenied && e.tool.endsWith('get_usage') ? 'deny' : 'allow',
+  }))
+  on('session.measure', (_, e) => ({ changed: e.changed }))
   on('session.send', (_, e) => {
     if (state.sendFailure !== undefined) return { isDelivered: false, reason: state.sendFailure }
     calls.push({ what: 'send', to: e.to, text: e.text })
@@ -223,6 +269,11 @@ export const world = (
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('session.compact', () => ({ messages: [{ role: 'user' as const, text: 'summary', toolUses: [] }] }))
 
+  /** A save by another chat. */
+  const put = (key: string, value: unknown): void => {
+    stored.set(key, value)
+    versions.set(key, (versions.get(key) ?? 0) + 1)
+  }
   const told = () =>
     session
       .appended()
@@ -236,6 +287,7 @@ export const world = (
     clock,
     state,
     stored,
+    put,
     told,
     of: (what: string) => calls.filter(call => call.what === what),
   }

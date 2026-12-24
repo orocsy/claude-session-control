@@ -1,4 +1,4 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { AgentSpawnResult, EngineInterface, Register } from 'claude-code'
 
 import type { Member } from '../types'
 import type { Lang } from './words'
@@ -24,6 +24,8 @@ import {
 } from './act'
 import { prune } from './data'
 import type { Verdict } from './guard'
+import { keepOwn, readUsage } from './meter'
+import { MINUTE } from './usage'
 import { PREFIX, judge } from './guard'
 import { drawBand, drawPane } from './pane'
 import { inForce, isEmpty } from './plan'
@@ -102,7 +104,7 @@ const keepUp = async ($: EngineInterface): Promise<void> => {
 }
 
 /** A start let through: its member's id once Claude Code gave one, null when it was refused after all. */
-type Flight = { type: string; id: string | null | undefined }
+type Flight = { type: string; id: string | null | undefined; depth: number }
 type Places = { flights: Set<Flight>; known: Set<string> }
 
 /** How many run now, with the starts that are on their way and may or may not be listed yet. */
@@ -126,6 +128,57 @@ const countRunning = (
   return running.length - unseen.length + late + pairs.reduce((sum, one) => sum + one, 0)
 }
 
+/**
+ * How deep a member is: 1 when the main chat started it. It may start one of its
+ * own before its own start has answered, or be too old for the panel's list, so
+ * its parents on Claude Code's list are followed too.
+ */
+const depthOf = (
+  id: string,
+  kept: readonly Member[],
+  list: readonly { id: string; parentId?: string }[],
+  flights: readonly Flight[],
+): number => {
+  const seen = new Set<string>()
+  let at = id
+  while (!seen.has(at)) {
+    const known = [...kept, ...flights].find(one => one.id === at)
+    if (known !== undefined) return known.depth + seen.size
+    const parent = list.find(one => one.id === at)
+    if (parent === undefined) break
+    seen.add(at)
+    if (parent.parentId === undefined) return seen.size
+    at = parent.parentId
+  }
+  // Not seen anywhere yet: it is one of those on their way, at worst the deepest.
+  const open = flights.filter(one => one.id === undefined).map(one => one.depth)
+
+  return Math.max(1, ...open) + seen.size
+}
+
+/** Members held to reading while they start: `coming` have no id yet, `held` got one. */
+type Readers = { coming: Set<{ type: string }>; held: Set<string> }
+
+/** A member can run a command before its start has answered and its id is stored. */
+const isReader = async (
+  $: EngineInterface,
+  id: string,
+  readers: Readers,
+  places: Places,
+): Promise<boolean> => {
+  const coming = [...readers.coming].map(one => one.type)
+  if (readers.held.has(id) || (await getReaders($)).includes(id)) return true
+  if (coming.length === 0) return false
+  const isKept = (await getMembers($)).some(one => one.id === id)
+  const listed = (await $.agent.list()).find(one => one.id === id)
+  // Its start may have answered while this looked.
+  if (readers.held.has(id)) return true
+  if (isKept || places.known.has(id)) return false
+
+  // One that is not even listed cannot be told from the reader that starts now.
+  return listed === undefined || coming.includes(listed.type)
+}
+
 const isReadRole = (layers: Layers, type: string): boolean =>
   type.startsWith(PREFIX) && inForce(layers, `role.${type.slice(PREFIX.length)}.tools`) === 'read'
 
@@ -139,6 +192,23 @@ export const register: Register = on => {
   // take the same free place.
   let gate: Promise<void> | null = null
   const runs = new Set<string>()
+  const readers: Readers = { coming: new Set(), held: new Set() }
+  /** Runs a start, and holds its member to reading from the first moment on. */
+  const asReader = async (
+    type: string,
+    start: () => Promise<AgentSpawnResult>,
+  ): Promise<AgentSpawnResult> => {
+    const one = { type }
+    readers.coming.add(one)
+    try {
+      const started = await start()
+      if (started.agentId !== undefined) readers.held.add(started.agentId)
+
+      return started
+    } finally {
+      readers.coming.delete(one)
+    }
+  }
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'control',
@@ -157,6 +227,7 @@ export const register: Register = on => {
     await quietly(() => reconcile($))
     $.clock.after(PRUNE, () => quietly(() => prune($)))
     $.clock.every(WATCH, () => quietly(() => keepUp($)))
+    $.clock.every(WATCH, () => quietly(() => readUsage($)))
 
     return next(e)
   })
@@ -191,15 +262,14 @@ export const register: Register = on => {
         })
       }
 
-      const run = await next(e)
-      const { agentId } = run
-      if (agentId !== undefined && isReadRole(await layersNow($), e.subagentType))
-        await holdReader($, agentId)
+      if (!isReadRole(await layersNow($), e.subagentType)) return next(e)
+      const run = await asReader(e.subagentType, () => next(e))
+      if (run.agentId !== undefined) await holdReader($, run.agentId)
 
       return run
     }
 
-    const flight: Flight = { type: e.subagentType, id: e.resume?.agentId }
+    const flight: Flight = { type: e.subagentType, id: e.resume?.agentId, depth: 1 }
     const before = gate
     let release = (): void => {}
     const mine = new Promise<void>(resolve => {
@@ -210,17 +280,16 @@ export const register: Register = on => {
     let kept: Member[]
     let count: number
     let verdict: Verdict
-    let depth: number
     try {
       // A decision that never ends must not hold up every start after it.
       if (before !== null) await Promise.race([before, $.clock.sleep(5_000)])
       layers = await layersNow($)
       kept = await getMembers($)
-      const parent = kept.find(one => one.id === e.parentAgentId)
-      depth = e.parentAgentId === undefined ? 1 : (parent?.depth ?? 1) + 1
       const early = [...places.flights]
       const list = await $.agent.list()
       // From here to the place taken nothing waits, so no other start comes between.
+      if (e.parentAgentId !== undefined)
+        flight.depth = depthOf(e.parentAgentId, kept, list, [...early, ...places.flights]) + 1
       count = countRunning(
         places,
         early,
@@ -235,7 +304,7 @@ export const register: Register = on => {
           parentModel: e.parentModel,
           isFork: e.fork,
           isResume: e.resume !== undefined,
-          depth,
+          depth: flight.depth,
         },
         count,
       )
@@ -260,7 +329,12 @@ export const register: Register = on => {
       if (id !== null) places.known.add(id)
       places.flights.delete(flight)
     }
-    const started = await next(verdict.model === '' ? e : { ...e, model: verdict.model }).then(
+    const { model: own } = verdict
+    const start = () => next(own === '' ? e : { ...e, model: own })
+    // A member that is woken again keeps what it started with.
+    const isKnown = e.resume !== undefined && kept.some(one => one.id === e.resume?.agentId)
+    const isRead = !isKnown && isReadRole(layers, e.subagentType)
+    const started = await (isRead ? asReader(e.subagentType, start) : start()).then(
       one => {
         land(one.deny === undefined ? (one.agentId ?? null) : null)
 
@@ -273,9 +347,7 @@ export const register: Register = on => {
     )
     if (started.deny !== undefined || started.agentId === undefined) return started
     const { agentId, model } = started
-    // A member that is woken again keeps what it started with.
-    const isKnown = e.resume !== undefined && kept.some(one => one.id === agentId)
-    if (!isKnown && isReadRole(layers, e.subagentType)) await holdReader($, agentId)
+    if (isRead) await holdReader($, agentId)
     await quietly(async () => {
       const lang = await getLang($)
       const old = kept.find(one => one.id === agentId)
@@ -290,7 +362,7 @@ export const register: Register = on => {
         effort: String(effort ?? old?.effort ?? ''),
         tokens: old?.tokens ?? 0,
         startedAt: await $.clock.now(),
-        depth: old?.depth ?? depth,
+        depth: old?.depth ?? flight.depth,
       }
       await keepMember($, member)
       if (e.resume !== undefined) return
@@ -315,7 +387,7 @@ export const register: Register = on => {
   on('tool.check', { tool: 'Bash' }, async ($, e, next) => {
     if (e.agentId === undefined || e.isReadOnly === true) return next(e)
     // As it was when the member started: a change to the role is for the next one.
-    if (!(await getReaders($)).includes(e.agentId)) return next(e)
+    if (!(await isReader($, e.agentId, readers, places))) return next(e)
 
     return {
       decision: 'deny',
@@ -358,6 +430,12 @@ export const register: Register = on => {
     })
 
     return result
+  })
+
+  on('session.measure', async ($, e, next) => {
+    await quietly(() => keepOwn($, e.rateLimits, e.changed.includes('rateLimits')))
+
+    return next(e)
   })
 
   on('agent.report', async ($, e, next) => {
@@ -414,6 +492,8 @@ export const register: Register = on => {
       await quietly(() => identify($))
       await quietly(() => reconcile($))
       await quietly(() => leaveRecord($))
+      // The app puts an idle chat to sleep, so what this turn used is read now.
+      $.clock.after(1000, () => quietly(() => readUsage($, 10 * MINUTE)))
     }
 
     return next(e)

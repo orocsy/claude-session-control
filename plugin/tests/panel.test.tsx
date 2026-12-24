@@ -193,6 +193,24 @@ test('a half written role is still in its fields after a look at another screen'
   await ui.unmount()
 })
 
+test("a project's first change brings the first limits, whichever it is, and they can be left out", async ($, on) => {
+  const { stored } = world(on)
+  await $.session.start(START)
+  const ui = await $.ui.mount({ ...PANE(), surface: 'desktop' })
+  await ui.press({ key: 'tab-plan' })
+  await ui.select({ key: 'scope', value: 'project' })
+  await ui.select({ key: 'role._others.model', value: 'haiku' })
+  await ui.select({ key: 'limit.depth', value: 'follow' })
+  await ui.press({ key: 'toggle-review' })
+  await ui.press({ key: 'review' })
+  expect(await ui.find({ type: 'Text', text: /At most how many at once: Default \(64\) → 4/ })).toBeDefined()
+  await ui.press({ key: 'go' })
+  const { plan } = stored.get(PROJECT) as { plan: Record<string, string> }
+  expect(plan).toMatchObject({ 'role._others.model': 'haiku', 'limit.atOnce': '4', 'way.review': 'on' })
+  expect('limit.depth' in plan).toBe(false)
+  await ui.unmount()
+})
+
 test('undo leaves alone what another chat changed since', async ($, on) => {
   const { stored } = world(on, { store: { [PROJECT]: TEAM } })
   await $.session.start(START)
@@ -394,6 +412,41 @@ describe('the large view', () => {
     expect(stored.get(CHAT)).toBe(undefined)
     await ui.unmount()
   })
+
+  for (const isStoreFull of [false, true])
+    test(`changes stay with the chat they were confirmed for (${isStoreFull ? 'not saved' : 'saved'})`, async ($, on) => {
+      let meanwhile: (() => Promise<unknown>) | undefined
+      // The moment the changes are taken to be saved, this chat is opened again.
+      on('state.set', async (_, e, next) => {
+        const done = await next(e)
+        const go = meanwhile
+        if (e.key !== 'pending' || go === undefined) return done
+        meanwhile = undefined
+        await go()
+
+        return done
+      })
+      const { stored, state } = world(on, { store: { 'record:local_two': OTHER, [PROJECT]: TEAM } })
+      await $.session.start(START)
+      const dock = await $.ui.mount({ ...PANE(), surface: 'desktop' })
+      await dock.press({ key: 'open-all' })
+      await dock.unmount()
+      const ui = await $.ui.mount({ ...PANE('full'), surface: 'desktop' })
+      await ui.press({ key: 'chat-local_two' })
+      await ui.press({ key: 'tab-plan' })
+      await ui.select({ key: 'limit.atOnce', value: '1' })
+      await ui.press({ key: 'review' })
+      state.isStoreFull = isStoreFull
+      meanwhile = () => ui.press({ key: 'chat-local_here' })
+      await ui.press({ key: 'go' })
+      expect(meanwhile).toBe(undefined)
+      expect(await ui.find({ type: 'Text', text: /shop › Fix checkout/ })).toBeDefined()
+      expect(stored.get(CHAT)).toBe(undefined)
+      if (!isStoreFull) expect(stored.get('chat:local_two')).toMatchObject({ plan: { 'limit.atOnce': '1' } })
+      // Nothing meant for the other chat is left open here.
+      expect(await ui.find({ key: 'review' })).toBe(undefined)
+      await ui.unmount()
+    })
 
   test('goes back to this chat, with its own values, when the other one is gone', async ($, on) => {
     const { files, stored } = world(on, {

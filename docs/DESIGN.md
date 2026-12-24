@@ -1,6 +1,6 @@
 # Claude session control: design, version 2
 
-Phases 1 and 2 are built: the plugin is in [`plugin/`](../plugin). The controls were first tried with a throwaway plugin on 24 Dec 2026 (see Phase 0). The [mockup](mockup.html) uses made-up data and shows the plan, not every detail of what was built.
+Phases 1 and 2 are built: the plugin is in [`plugin/`](../plugin). A third page, the weekly plan usage, came later: see [USAGE.md](USAGE.md). The controls were first tried with a throwaway plugin on 24 Dec 2026 (see Phase 0). The [mockup](mockup.html) uses made-up data and shows the plan, not every detail of what was built.
 
 ## 中文摘要（先读这里）
 
