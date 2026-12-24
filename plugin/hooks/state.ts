@@ -6,7 +6,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { ChatRow, Entry, Lead, Me, Member, Setup, Stats, Undo, View } from '../types'
+import type { ChatRow, Entry, Lead, Me, Member, Setup, Stats, Undo, Usage, View } from '../types'
+import { NO_HISTORY, NO_LEASE } from './usage'
 
 export const NO_STATS: Stats = {
   starts: 0,
@@ -59,6 +60,11 @@ const swaps = atom({ plugin: 'session-control', key: 'swaps' } as const, {}, { s
 const chats = atom({ plugin: 'session-control', key: 'chats' } as const, [], { shape: 'chats-1' })
 const view = atom({ plugin: 'session-control', key: 'view' } as const, FIRST_VIEW, { shape: 'view-2' })
 const undo = atom({ plugin: 'session-control', key: 'undo' } as const, null, { shape: 'undo-2' })
+const usage = atom(
+  { plugin: 'session-control', key: 'usage' } as const,
+  { history: NO_HISTORY, lease: NO_LEASE, source: '', minute: 0 },
+  { shape: 'usage-1' },
+)
 const setup = atom({ plugin: 'session-control', key: 'setup' } as const, null, { shape: 'setup-1' })
 const readers = atom({ plugin: 'session-control', key: 'readers' } as const, [] as string[])
 const told = atom({ plugin: 'session-control', key: 'told' } as const, '')
@@ -199,4 +205,11 @@ export function getReaders($: EngineInterface): Promise<string[]> {
 export function setReaders($: EngineInterface, change: (now: string[]) => string[]): Promise<string[]> {
   // Kept with the conversation, so a resumed chat still has it.
   return update($, readers, change, { lasts: 'transcript' })
+}
+
+export function getUsage($: EngineInterface): Promise<Usage> {
+  return read($, usage)
+}
+export function setUsage($: EngineInterface, change: (now: Usage) => Usage): Promise<Usage> {
+  return update($, usage, change)
 }

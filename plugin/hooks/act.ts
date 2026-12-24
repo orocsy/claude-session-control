@@ -66,6 +66,15 @@ export const quietly = async (work: () => Promise<unknown>): Promise<void> => {
     failures.push(String(error))
   }
 }
+/** Does what a button asked. A press that fails says so in the panel. */
+export async function attempt($: EngineInterface, work: () => Promise<unknown>): Promise<void> {
+  try {
+    await work()
+  } catch (error) {
+    await setView($, { sheet: null, toast: say(await getLang($), 'tFailed', String(error)) })
+  }
+}
+
 /** The last few, for `/strategy` to show: a count that stopped should not stop unseen. */
 export const failures: string[] = []
 

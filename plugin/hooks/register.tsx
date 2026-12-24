@@ -24,6 +24,7 @@ import {
 } from './act'
 import { prune } from './data'
 import type { Verdict } from './guard'
+import { keepOwn, readUsage } from './meter'
 import { PREFIX, judge } from './guard'
 import { drawBand, drawPane } from './pane'
 import { inForce, isEmpty } from './plan'
@@ -157,6 +158,7 @@ export const register: Register = on => {
     await quietly(() => reconcile($))
     $.clock.after(PRUNE, () => quietly(() => prune($)))
     $.clock.every(WATCH, () => quietly(() => keepUp($)))
+    $.clock.every(WATCH, () => quietly(() => readUsage($)))
 
     return next(e)
   })
@@ -358,6 +360,12 @@ export const register: Register = on => {
     })
 
     return result
+  })
+
+  on('session.measure', async ($, e, next) => {
+    if (e.changed.includes('rateLimits')) await quietly(() => keepOwn($, e.rateLimits))
+
+    return next(e)
   })
 
   on('agent.report', async ($, e, next) => {

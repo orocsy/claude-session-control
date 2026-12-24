@@ -58,6 +58,9 @@ export const world = (
     isStoreFull: false,
     /** How many of the next looks at the agent list never come back. */
     lostLists: 0,
+    /** What the app's usage tool answers; without it the tool is not there. */
+    usage: undefined as string | undefined,
+    isUsageDenied: false,
     /** While set, looks at the agent list wait for it; `waiting` counts them. */
     listGate: undefined as Promise<void> | undefined,
     waiting: 0,
@@ -133,7 +136,12 @@ export const world = (
   }))
   on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
   on('tool.list', () => ({
-    value: [{ name: 'mcp__ccd_window__open_session_in', description: '', mcp: true }],
+    value: [
+      { name: 'mcp__ccd_window__open_session_in', description: '', mcp: true },
+      ...(state.usage === undefined
+        ? []
+        : [{ name: 'mcp__ccd_session_mgmt__get_usage', description: '', mcp: true }]),
+    ],
   }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('command.run', (_, e) => {
@@ -186,6 +194,11 @@ export const world = (
   })
   on('agent.report', (_, e) => ({ text: e.text }))
   on('tool.call', (_, e) => {
+    if (String(e.tool).endsWith('get_usage')) {
+      calls.push({ what: 'usage' })
+
+      return { result: state.usage ?? '', text: state.usage ?? '' }
+    }
     calls.push({ what: 'tool', tool: String(e.tool), input: { ...e } })
     if (String(e.tool) === 'TaskStop') {
       if (state.stopDeny !== undefined) return { deny: state.stopDeny }
@@ -195,7 +208,10 @@ export const world = (
 
     return { result: {} }
   })
-  on('tool.check', () => ({ decision: 'allow' }))
+  on('tool.check', (_, e) => ({
+    decision: state.isUsageDenied && e.tool.endsWith('get_usage') ? 'deny' : 'allow',
+  }))
+  on('session.measure', (_, e) => ({ changed: e.changed }))
   on('session.send', (_, e) => {
     if (state.sendFailure !== undefined) return { isDelivered: false, reason: state.sendFailure }
     calls.push({ what: 'send', to: e.to, text: e.text })

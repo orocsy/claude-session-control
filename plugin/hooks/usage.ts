@@ -1,0 +1,210 @@
+// The weekly plan usage, as pure rules: what a reading says, which week it
+// belongs to, and when the next one is due. See docs/USAGE.md.
+
+import type { History, Lease, Week } from '../types'
+
+export const MINUTE = 60_000
+export const HOUR = 60 * MINUTE
+export const WEEK = 7 * 24 * HOUR
+
+export type Window = { id: string; label: string; p: number; reset: number; isWeekly: boolean }
+export type Reading = { kind: 'windows'; windows: Window[] } | { kind: 'none' } | { kind: 'failed' }
+
+export const NO_HISTORY: History = { v: 1, names: {}, weeks: [] }
+export const NO_LEASE: Lease = { by: '', until: 0, read: 0, failed: 0, why: '' }
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+
+const nameOf = (label: string): string => (label.split('·').at(-1) ?? '').trim().slice(0, 40)
+
+/** `all`, or the model's name in lower case. */
+export const idOf = (label: string): string => {
+  const name = nameOf(label).toLowerCase()
+
+  return /\ball\b|所有|全部/.test(name) ? 'all' : name
+}
+
+/** What the desktop app's usage tool answered. */
+export const readAnswer = (text: string): Reading => {
+  let plan: unknown
+  try {
+    const answer: unknown = JSON.parse(text)
+    plan = isObject(answer) ? answer.plan : undefined
+  } catch {
+    return { kind: 'failed' }
+  }
+  if (!isObject(plan)) return { kind: 'failed' }
+  if (plan.status === 'not_applicable') return { kind: 'none' }
+  if (plan.status !== 'ok' || !Array.isArray(plan.windows)) return { kind: 'failed' }
+  const windows = plan.windows.flatMap((one: unknown): Window[] => {
+    if (!isObject(one) || typeof one.label !== 'string' || typeof one.percentUsed !== 'number') return []
+    const reset = Date.parse(String(one.resetsAt))
+    const id = idOf(one.label)
+    if (id === '' || !Number.isFinite(reset) || !Number.isFinite(one.percentUsed) || one.percentUsed < 0)
+      return []
+
+    return [
+      {
+        id,
+        label: nameOf(one.label),
+        p: Math.round(one.percentUsed),
+        reset,
+        isWeekly: /week|周/i.test(one.label),
+      },
+    ]
+  })
+
+  return windows.length === 0 ? { kind: 'failed' } : { kind: 'windows', windows }
+}
+
+/** What the plugin can measure by itself: the weekly number for all models. */
+export const readOwn = (
+  limits: readonly { kind: string; percentUsed: number; resetsAt?: string }[],
+): Window[] =>
+  limits.flatMap(one => {
+    const reset = Date.parse(one.resetsAt ?? '')
+    if (one.kind !== 'seven_day' || !Number.isFinite(reset) || !Number.isFinite(one.percentUsed)) return []
+
+    return [{ id: 'all', label: '', p: Math.round(one.percentUsed), reset, isWeekly: true }]
+  })
+
+/** The stored history, without whatever in it does not read. */
+export const cleanHistory = (raw: unknown): History => {
+  if (!isObject(raw) || !Array.isArray(raw.weeks)) return NO_HISTORY
+  const names = isObject(raw.names) ? raw.names : {}
+  const weeks = raw.weeks.flatMap((one: unknown): Week[] => {
+    if (!isObject(one) || num(one.reset) === 0 || !isObject(one.w)) return []
+    const w = Object.entries(one.w).flatMap(([id, value]) =>
+      isObject(value) && typeof value.p === 'number' && num(value.at) > 0
+        ? [[id, { p: value.p, at: num(value.at) }] as const]
+        : [],
+    )
+
+    return w.length === 0 ? [] : [{ reset: num(one.reset), from: num(one.from), w: Object.fromEntries(w) }]
+  })
+
+  return {
+    v: 1,
+    names: Object.fromEntries(
+      Object.entries(names).filter((one): one is [string, string] => typeof one[1] === 'string'),
+    ),
+    weeks,
+  }
+}
+
+export const cleanLease = (raw: unknown): Lease =>
+  isObject(raw)
+    ? {
+        by: typeof raw.by === 'string' ? raw.by : '',
+        until: num(raw.until),
+        read: num(raw.read),
+        failed: num(raw.failed),
+        why: raw.why === 'none' ? 'none' : '',
+      }
+    : NO_LEASE
+
+const weekFor = (weeks: readonly Week[], reset: number): Week | undefined =>
+  weeks
+    .filter(one => Math.abs(one.reset - reset) <= HOUR)
+    .sort((a, b) => Math.abs(a.reset - reset) - Math.abs(b.reset - reset))[0]
+
+/** Lays a reading over the history. The same history comes back when nothing in it counts. */
+export const withReading = (history: History, windows: readonly Window[], at: number): History => {
+  const taken = windows.filter(
+    one =>
+      one.reset - at >= MINUTE &&
+      (one.isWeekly ||
+        one.reset - at > 6 * HOUR ||
+        weekFor(history.weeks, one.reset)?.w[one.id] !== undefined),
+  )
+  const once = taken.filter(one => taken.filter(other => other.id === one.id).length === 1)
+  if (once.length === 0) return history
+  const names = { ...history.names }
+  let weeks = [...history.weeks]
+  for (const { id, label, p, reset } of once) {
+    if (label !== '') names[id] = label
+    const old = weekFor(weeks, reset)
+    if (old === undefined) {
+      weeks = [...weeks, { reset, from: at, w: { [id]: { p, at } } }]
+      continue
+    }
+    // A slower chat's save does not put an older number over a newer one.
+    if ((old.w[id]?.at ?? 0) > at) continue
+    weeks = weeks.map(one => (one === old ? { ...one, w: { ...one.w, [id]: { p, at } } } : one))
+  }
+
+  return { v: 1, names, weeks }
+}
+
+export const lastRead = (week: Week): number => Math.max(...Object.values(week.w).map(one => one.at))
+
+/** When the week was read, as the page shows it: the time of the number for all models. */
+export const readAt = (week: Week): number => week.w.all?.at ?? lastRead(week)
+
+export const newest = (history: History): Week | undefined =>
+  [...history.weeks].sort((a, b) => lastRead(b) - lastRead(a) || b.reset - a.reset)[0]
+
+export const split = (history: History, now: number): { current: Week | null; past: Week[] } => {
+  const last = newest(history)
+  const current = last !== undefined && last.reset > now ? last : null
+
+  return {
+    current,
+    past: history.weeks.filter(one => one !== current).sort((a, b) => b.reset - a.reset),
+  }
+}
+
+/** Two weeks overlap when each began before the other's reset. */
+export const isOverlapped = (history: History, week: Week): boolean =>
+  history.weeks.some(one => one !== week && one.from < week.reset && week.from < one.reset)
+
+/** The model windows, the one read last first. */
+export const models = (history: History): string[] => {
+  const at = new Map<string, number>()
+  for (const week of history.weeks)
+    for (const [id, one] of Object.entries(week.w))
+      if (id !== 'all') at.set(id, Math.max(at.get(id) ?? 0, one.at))
+
+  return [...at].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => id)
+}
+
+/** A model's number that is over an hour older than the week's own time. */
+export const isOlder = (week: Week, id: string): boolean => {
+  const one = week.w[id]
+
+  return id !== 'all' && one !== undefined && week.w.all !== undefined && week.w.all.at - one.at > HOUR
+}
+
+/** In the last ten minutes of the week, with one to spare for the reading itself. */
+const isLastCall = (reset: number, now: number): boolean => reset - now >= MINUTE && reset - now < 10 * MINUTE
+
+/** Whether a try that saved nothing is too recent for the next. */
+export const isWaiting = (history: History, lease: Lease, now: number): boolean => {
+  if (lease.failed <= lease.read) return false
+  const isEnding = isLastCall(newest(history)?.reset ?? 0, now)
+  const wait = lease.why === 'none' ? HOUR : (isEnding ? 2 : 10) * MINUTE
+
+  return now - lease.failed < wait
+}
+
+/** Whether Claude Code's own number should be saved: hourly, and once as the week ends. */
+export const isOwnDue = (history: History, now: number): boolean => {
+  const at = Math.max(0, ...history.weeks.map(one => one.w.all?.at ?? 0))
+  const reset = newest(history)?.reset ?? 0
+
+  return now - at >= HOUR || (isLastCall(reset, now) && at < reset - 10 * MINUTE)
+}
+
+/** Whether an open chat should read now without being asked. */
+export const isDue = (history: History, lease: Lease, now: number): boolean => {
+  if (isWaiting(history, lease, now)) return false
+  if (now - lease.read >= HOUR) return true
+  const reset = newest(history)?.reset ?? 0
+  // Once shortly before the week ends, and once soon after the next one began.
+  if (isLastCall(reset, now)) return lease.read < reset - 10 * MINUTE
+
+  return now - reset >= 2 * MINUTE && lease.read < reset
+}
