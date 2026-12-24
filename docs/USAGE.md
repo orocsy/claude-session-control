@@ -117,7 +117,7 @@ In "New week" the week just ended is already the first row under Past. In "Faile
 6. Sources: a denied tool falls to B; B does not save while A's reading is fresh; B's save leaves Fable and its time alone; the "*" line.
 7. Every state, on the desktop, terminal and VS Code element sets, 60 columns wide, in both languages; the top bar on this tab; 8 rows in the pane, all in the large view.
 8. Remove: one week goes, the others stay; a save from another chat at the same moment is not lost.
-9. By hand in the desktop app: one reading in a permission mode that asks, with no question on screen; the history after a plugin update; a week's end with the computer awake.
+9. By hand in the desktop app. Seen on 24 Dec 2026: a reading on the timer, on waking and after an answer; one in the mode that asks, with no question; an odd row and unknown fields kept. Not seen yet: the page on screen; the history after a plugin update; a week's end; the 5-hour window's real label.
 
 ## Left out, and why
 
