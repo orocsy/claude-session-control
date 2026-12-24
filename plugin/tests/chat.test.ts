@@ -194,6 +194,31 @@ describe('starts', () => {
     expect(nested.deny).toContain('may not start another')
   })
 
+  for (const isListedLate of [false, true])
+    test(`of a member count their depth before its own start has answered (${isListedLate ? 'not listed' : 'listed'})`, async ($, on) => {
+      const { state } = world(on, { store: { [PROJECT]: { plan: { 'limit.depth': '2' }, at: NOW } } })
+      state.isListedLate = isListedLate
+      await $.session.start(START)
+      let third: { deny?: string } | undefined
+      state.onSpawn = async one => {
+        state.onSpawn = async two => {
+          third = await $.agent.spawn(spawn('Explore', 'core', { parentAgentId: two }))
+        }
+        expect((await $.agent.spawn(spawn('Explore', 'core', { parentAgentId: one }))).deny).toBe(undefined)
+      }
+      await $.agent.spawn(spawn('Explore', 'core'))
+      expect(third?.deny).toContain('nest 2 deep')
+    })
+
+  test('of a member the panel no longer keeps still count their depth', async ($, on) => {
+    const { agents } = world(on, { store: { [PROJECT]: { plan: { 'limit.depth': '2' }, at: NOW } } })
+    const one = { type: 'Explore', status: 'running', model: 'claude-opus-5-6', tokenCount: 0 } as const
+    agents.push({ ...one, id: 'x1' }, { ...one, id: 'x2', parentId: 'x1' })
+    await $.session.start(START)
+    expect((await $.agent.spawn(spawn('Explore', 'core', { parentAgentId: 'x1' }))).deny).toBe(undefined)
+    expect((await $.agent.spawn(spawn('Explore', 'core', { parentAgentId: 'x2' }))).deny).toContain('nest 2')
+  })
+
   test('follow a change another chat made to the project, from the very next one', async ($, on) => {
     const { stored } = world(on, { store: { [PROJECT]: TEAM } })
     await $.session.start(START)
@@ -250,6 +275,31 @@ describe('members', () => {
     const other = await $.agent.spawn(spawn('session-control:builder', 'user'))
     expect(await check($, { agentId: other.agentId })).toMatchObject({ decision: 'allow' })
   })
+
+  for (const isListedLate of [false, true])
+    test(`that are read only are held before their start has answered (${isListedLate ? 'not listed' : 'listed'})`, async ($, on) => {
+      const { state } = world(on, { store: { [PROJECT]: TEAM } })
+      state.isListedLate = isListedLate
+      await $.session.start(START)
+      const builder = await $.agent.spawn(spawn('session-control:builder', 'user'))
+      const seen: unknown[] = []
+      const look = async (id: string) => {
+        for (const more of [
+          { agentId: id },
+          { agentId: id, isReadOnly: true },
+          { agentId: builder.agentId },
+          {},
+        ])
+          seen.push((await check($, more)).decision)
+      }
+      state.onSpawn = look
+      await $.agent.spawn(spawn('session-control:finder', 'user'))
+      state.onSpawn = look
+      await $.agent.spawn(
+        spawn('session-control:finder', 'user', { workflow: { runId: 'r1', agentIndex: 0 } }),
+      )
+      expect(seen).toEqual(['deny', 'allow', 'allow', 'allow', 'deny', 'allow', 'allow', 'allow'])
+    })
 
   test('keep what they may do as it was when they started', async ($, on) => {
     const { stored } = world(on, { store: { [PROJECT]: TEAM } })

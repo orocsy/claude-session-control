@@ -195,10 +195,16 @@ const addKnownRole = (layers: Layers, pending: Pending, scope: Scope, id: string
   return next
 }
 
-/** The first change to a project with no strategy brings the first limits along. */
-const withFirstLimits = (layers: Layers, pending: Pending, scope: Scope): Pending => {
+/**
+ * The first change to a project with no strategy brings the first limits along,
+ * whichever change it is. Only the first: a limit taken out after that stays out.
+ */
+export const withFirstLimits = (layers: Layers, before: Pending, pending: Pending, scope: Scope): Pending => {
   const isFirst =
-    scope === 'project' && Object.keys(layers.project).length === 0 && Object.keys(pending).length > 0
+    scope === 'project' &&
+    Object.keys(layers.project).length === 0 &&
+    Object.keys(before).length === 0 &&
+    Object.keys(pending).length > 0
 
   return isFirst ? { ...FIRST_LIMITS, ...pending } : pending
 }
@@ -219,7 +225,7 @@ export const toggleWay = (layers: Layers, pending: Pending, scope: Scope, way: W
   for (const id of WAY_ROLES[way])
     if (shown(layers, next, `role.${id}.name`, scope).v === '') next = addKnownRole(layers, next, scope, id)
 
-  return withFirstLimits(layers, next, scope)
+  return next
 }
 
 const toId = (name: string): string =>
@@ -252,7 +258,7 @@ export const addRole = (
   for (const [field, value] of Object.entries(ROLE_START[draft.template] ?? {}))
     next = setValue(layers, next, scope, `role.${id}.${field}`, value)
 
-  return withFirstLimits(layers, next, scope)
+  return next
 }
 
 /** Removes a role with every value under it, and turns off the ways that need it. */

@@ -16,6 +16,7 @@ import {
   toggleWay,
   undoing,
   waysOn,
+  withFirstLimits,
 } from '../hooks/plan'
 import { listing, say, wordsFor } from '../hooks/words'
 
@@ -99,7 +100,7 @@ describe('what is read from disk', () => {
 
 describe('ways and roles', () => {
   test('turning a way on brings its roles and the first limits', async () => {
-    const pending = toggleWay(NONE, {}, 'project', 'search')
+    const pending = withFirstLimits(NONE, {}, toggleWay(NONE, {}, 'project', 'search'), 'project')
     expect(pending).toEqual({
       'limit.atOnce': '4',
       'limit.depth': '1',

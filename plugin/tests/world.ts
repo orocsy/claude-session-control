@@ -5,7 +5,14 @@ import type { On } from 'claude-code'
 import { mock } from 'claude-code/testing'
 
 type AgentStatus = 'running' | 'completed' | 'killed' | 'failed'
-export type Agent = { id: string; type: string; status: AgentStatus; model: string; tokenCount: number }
+export type Agent = {
+  id: string
+  type: string
+  status: AgentStatus
+  model: string
+  tokenCount: number
+  parentId?: string
+}
 
 export const PROJECT = 'project:/work/shop'
 export const CHAT = 'chat:local_here'
@@ -69,9 +76,10 @@ export const world = (
     waiting: 0,
     /** The box cannot be read, as where an app draws it itself. */
     isBoxHidden: false,
-    /** What happens in a member before its start has answered. */
+    /** Runs once: what happens in a member before its start has answered. */
     onSpawn: undefined as ((id: string) => Promise<unknown>) | undefined,
-
+    /** A member is not on the list before its start has answered. */
+    isListedLate: false,
     resolved: 'claude-opus-5-6',
   }
 
@@ -191,10 +199,25 @@ export const world = (
     const model = e.model === undefined ? e.parentModel : `claude-${e.model}-5-5`
     if (state.spawnDeny !== undefined) return { deny: state.spawnDeny }
     const old = agents.find(one => one.id === id)
-    if (old === undefined) agents.push({ id, type: e.subagentType, status: 'running', model, tokenCount: 0 })
-    else old.status = 'running'
+    const list = (): void => {
+      if (old !== undefined) old.status = 'running'
+      else
+        agents.push({
+          id,
+          type: e.subagentType,
+          status: 'running',
+          model,
+          tokenCount: 0,
+          ...(e.parentAgentId === undefined ? {} : { parentId: e.parentAgentId }),
+        })
+    }
+    const isLate = state.isListedLate
+    if (!isLate) list()
     calls.push({ what: 'spawn', type: e.subagentType, model: e.model })
-    await state.onSpawn?.(id)
+    const inside = state.onSpawn
+    state.onSpawn = undefined
+    await inside?.(id)
+    if (isLate) list()
 
     return { model, agentId: id }
   })
