@@ -1,0 +1,12 @@
+{
+  "name": "claude-session-control",
+  "owner": { "name": "orocsy" },
+  "description": "See and steer the sub-agents of your Claude Code chats.",
+  "plugins": [
+    {
+      "name": "session-control",
+      "source": "./plugin",
+      "description": "See and steer a chat's sub-agents: a strategy per project, limits that hold, and stop, message or model change for one member."
+    }
+  ]
+}
