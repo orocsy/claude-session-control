@@ -61,6 +61,9 @@ export const world = (
     /** What the app's usage tool answers; without it the tool is not there. */
     usage: undefined as string | undefined,
     isUsageDenied: false,
+    isUsageLost: false,
+    /** Runs once, right before the next save: another chat is quicker. */
+    onSave: undefined as (() => void) | undefined,
     /** While set, looks at the agent list wait for it; `waiting` counts them. */
     listGate: undefined as Promise<void> | undefined,
     waiting: 0,
@@ -85,6 +88,9 @@ export const world = (
   })
   on('store.set', (_, e) => {
     if (state.isStoreFull) throw new Error('disk full')
+    const quicker = state.onSave
+    state.onSave = undefined
+    quicker?.()
     const version = versions.get(e.key) ?? 0
     if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
     stored.set(e.key, JSON.parse(JSON.stringify(e.value)))
@@ -193,9 +199,10 @@ export const world = (
     return { model, agentId: id }
   })
   on('agent.report', (_, e) => ({ text: e.text }))
-  on('tool.call', (_, e) => {
+  on('tool.call', async (_, e) => {
     if (String(e.tool).endsWith('get_usage')) {
       calls.push({ what: 'usage' })
+      if (state.isUsageLost) await new Promise(() => {})
 
       return { result: state.usage ?? '', text: state.usage ?? '' }
     }
@@ -239,6 +246,11 @@ export const world = (
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('session.compact', () => ({ messages: [{ role: 'user' as const, text: 'summary', toolUses: [] }] }))
 
+  /** A save by another chat. */
+  const put = (key: string, value: unknown): void => {
+    stored.set(key, value)
+    versions.set(key, (versions.get(key) ?? 0) + 1)
+  }
   const told = () =>
     session
       .appended()
@@ -252,6 +264,7 @@ export const world = (
     clock,
     state,
     stored,
+    put,
     told,
     of: (what: string) => calls.filter(call => call.what === what),
   }

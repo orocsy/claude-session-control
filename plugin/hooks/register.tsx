@@ -363,7 +363,7 @@ export const register: Register = on => {
   })
 
   on('session.measure', async ($, e, next) => {
-    if (e.changed.includes('rateLimits')) await quietly(() => keepOwn($, e.rateLimits))
+    await quietly(() => keepOwn($, e.rateLimits))
 
     return next(e)
   })

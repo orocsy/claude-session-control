@@ -1,7 +1,7 @@
 import type { Engine } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { History } from '../types'
+import type { History, Lease } from '../types'
 import type { Window } from '../hooks/usage'
 import {
   HOUR,
@@ -10,6 +10,7 @@ import {
   NO_LEASE,
   WEEK,
   cleanHistory,
+  cleanLease,
   idOf,
   isDue,
   isOverlapped,
@@ -55,7 +56,7 @@ describe('weeks', () => {
     ])
     expect(withReading(now, both(1, 1, RESET + 2 * HOUR), NOW + HOUR).weeks).toHaveLength(2)
     // A slower chat does not put an older number back.
-    expect(withReading(now, both(40, 20), NOW).weeks[0]?.w.all?.p).toBe(38)
+    expect(withReading(now, both(40, 20), NOW + HOUR - 30_000)).toBe(now)
   })
 
   test('around the reset the week that ends keeps its number', async () => {
@@ -114,6 +115,24 @@ describe('windows', () => {
   })
 })
 
+test('a five hour window named like the weekly one is left out', async () => {
+  const now = withReading(NO_HISTORY, both(50, 1), NOW)
+  const five = { ...win('all', 9), isWeekly: false }
+  expect(withReading(now, [...both(51, 2), five], NOW + HOUR).weeks[0]?.w.all?.p).toBe(51)
+})
+
+test('of two weeks read at once, the one for all models is this week', async () => {
+  const now = withReading(NO_HISTORY, [win('all', 5), win('fable', 6, RESET + 5 * HOUR)], NOW)
+  expect(split(now, NOW).current?.reset).toBe(RESET)
+})
+
+test('times from a clock that ran ahead count for nothing', async () => {
+  const ahead = withReading(NO_HISTORY, both(9, 9), NOW + 24 * HOUR)
+  expect(withReading(ahead, both(3, 3), NOW).weeks[0]?.w.all).toEqual({ p: 3, at: NOW })
+  const lease = cleanLease({ by: 'x', until: NOW + HOUR, read: NOW + HOUR, failed: NOW + HOUR }, NOW)
+  expect(lease).toMatchObject({ until: 0, read: 0, failed: 0 })
+})
+
 test('a reading is due hourly, as the week ends, and soon after', async () => {
   const history = withReading(NO_HISTORY, both(1, 1), NOW)
   const due = (now: number, read: number, more = {}) => isDue(history, { ...NO_LEASE, read, ...more }, now)
@@ -136,7 +155,7 @@ const own = ($: Engine, p: number) =>
   $.session.measure({
     context: { tokens: 0, windowTokens: 1, percentUsed: 0 },
     rateLimits: [{ kind: 'seven_day', percentUsed: p, resetsAt: new Date(RESET).toISOString() }],
-    changed: ['rateLimits'],
+    changed: ['context'],
   } as never)
 const weeksIn = (stored: Map<string, unknown>) =>
   (stored.get('usage:weeks') as History | undefined)?.weeks ?? []
@@ -169,6 +188,69 @@ describe('an open chat', () => {
     expect(of('usage')).toHaveLength(1)
   })
 
+  test('never writes over a history it cannot read, and keeps what it does not know', async ($, on) => {
+    const later = { v: 2, weeks: { some: 'thing' } }
+    const { state, clock, of, stored, put } = world(on, { store: { 'usage:weeks': later } })
+    state.usage = answer(1, 1)
+    await $.session.start(START)
+    await clock.advance(5 * MINUTE)
+    expect(stored.get('usage:weeks')).toEqual(later)
+    expect(of('usage')).toHaveLength(1)
+    const odd = { reset: 'soon' }
+    const week = { ...LONG.weeks[0], extra: 7 }
+    put('usage:weeks', { v: 1, names: {}, weeks: [odd, week], more: true })
+    await clock.advance(10 * MINUTE)
+    expect(stored.get('usage:weeks')).toMatchObject({ more: true })
+    expect(weeksIn(stored)).toHaveLength(3)
+    expect(weeksIn(stored)).toContainEqual(odd)
+    expect(weeksIn(stored)).toContainEqual(week)
+  })
+
+  test('saves on top of a quicker chat, and counts a save that fails as a failure', async ($, on) => {
+    const { state, clock, of, stored, put } = world(on)
+    state.usage = answer(1, 1)
+    await $.session.start(START)
+    await own($, 1)
+    await clock.advance(15_000)
+    const now = weeksIn(stored)
+    state.usage = answer(2, 2)
+    await clock.advance(58 * MINUTE)
+    state.onSave = () => {
+      state.onSave = () => put('usage:weeks', { ...LONG, weeks: [...now, ...LONG.weeks] })
+    }
+    await clock.advance(3 * MINUTE)
+    expect(weeksIn(stored)).toHaveLength(13)
+    expect(weeksIn(stored).find(one => one.reset === RESET)?.w.all?.p).toBe(2)
+    const before = of('usage').length
+    await clock.advance(58 * MINUTE)
+    // The claim is saved, then the history is not.
+    state.onSave = () => {
+      state.onSave = () => {
+        throw new Error('locked')
+      }
+    }
+    await clock.advance(9 * MINUTE)
+    expect(of('usage').length).toBe(before + 1)
+    expect((stored.get('usage:lease') as Lease).failed).toBeGreaterThan(0)
+    expect(weeksIn(stored)).toHaveLength(13)
+    await clock.advance(4 * MINUTE)
+    expect(of('usage').length).toBe(before + 2)
+    expect((stored.get('usage:lease') as Lease).failed).toBe(0)
+  })
+
+  test('goes on reading after an answer that never came', async ($, on) => {
+    const { state, clock, of, stored } = world(on)
+    state.usage = answer(4, 4)
+    state.isUsageLost = true
+    await $.session.start(START)
+    await clock.advance(2 * MINUTE)
+    expect(weeksIn(stored)).toEqual([])
+    state.isUsageLost = false
+    await clock.advance(11 * MINUTE)
+    expect(of('usage')).toHaveLength(2)
+    expect(weeksIn(stored)).toHaveLength(1)
+  })
+
   test('waits ten minutes after a failure', async ($, on) => {
     const { state, clock, of } = world(on)
     state.usage = 'oops'
@@ -179,15 +261,19 @@ describe('an open chat', () => {
     expect(of('usage')).toHaveLength(2)
   })
 
-  test('does not read as a run without a person', async ($, on) => {
-    const { state, clock, of, stored } = world(on, { env: { CLAUDE_CODE_CHILD_SESSION: '1' } })
-    state.usage = answer(1, 1)
-    await $.session.start(START)
-    await clock.advance(5 * MINUTE)
-    await own($, 5)
-    expect(of('usage')).toEqual([])
-    expect(weeksIn(stored)).toEqual([])
-  })
+  for (const env of [{ CLAUDE_CODE_CHILD_SESSION: '1' }, { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }] as Record<
+    string,
+    string
+  >[])
+    test(`does not read as a run without a person (${Object.keys(env)[0]})`, async ($, on) => {
+      const { state, clock, of, stored } = world(on, { env })
+      state.usage = answer(1, 1)
+      await $.session.start(START)
+      await clock.advance(5 * MINUTE)
+      await own($, 5)
+      expect(of('usage')).toEqual([])
+      expect(weeksIn(stored)).toEqual([])
+    })
 
   test('uses its own number where the tool is refused, and never holds back Fable with it', async ($, on) => {
     const { state, clock, of, stored } = world(on)
@@ -242,7 +328,7 @@ for (const surface of ['desktop', 'terminal', 'vscode'] as const)
       expect(await has(/^62%$/)).toBe(true)
       expect(await has(/^41%$/)).toBe(true)
       expect(await has(/in 1 d 23 h/)).toBe(true)
-      expect(await has(/History starts now/)).toBe(true)
+      expect(await has(/once it has ended/)).toBe(true)
       await ui.press({ key: 'usage-refresh' })
       expect(await has(/Read just now/)).toBe(true)
 
@@ -261,7 +347,7 @@ for (const surface of ['desktop', 'terminal', 'vscode'] as const)
   })
 
 test('the large view shows every week and model, and one week can be taken out', async ($, on) => {
-  const { stored } = world(on, { store: { 'usage:weeks': LONG } })
+  const { stored, state, put } = world(on, { store: { 'usage:weeks': LONG } })
   await $.session.start(START)
   const ui = await $.ui.mount({ ...PANE('full'), surface: 'desktop' })
   await ui.press({ key: 'tab-usage' })
@@ -274,11 +360,51 @@ test('the large view shows every week and model, and one week can be taken out',
   await ui.press({ key: 'cancel' })
   expect(weeksIn(stored)).toHaveLength(12)
   await ui.press({ key: `forget-${reset}` })
-  // Another chat saves in the meantime.
-  stored.set('usage:weeks', withReading(LONG, both(5, 5), NOW))
+  // Another chat saves between this one's look and its save.
+  state.onSave = () => put('usage:weeks', withReading(LONG, both(5, 5), NOW))
   await ui.press({ key: 'go' })
   expect(weeksIn(stored)).toHaveLength(12)
   expect(weeksIn(stored).some(one => one.reset === reset)).toBe(false)
   expect(weeksIn(stored).some(one => one.reset === RESET)).toBe(true)
   await ui.unmount()
 })
+
+for (const lang of ['zh', 'en'] as const)
+  test(`every state has its words (${lang})`, async ($, on) => {
+    const t = lang === 'zh'
+    const { state, clock, put } = world(on, { store: { lang } })
+    await $.session.start(START)
+    const ui = await $.ui.mount({ ...PANE(), surface: 'terminal' })
+    const has = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+    await ui.press({ key: 'tab-usage' })
+    expect(await has(t ? /只有桌面应用能读到/ : /only the desktop app shows/)).toBe(true)
+
+    state.usage = JSON.stringify({ plan: { status: 'not_applicable' } })
+    await clock.advance(MINUTE)
+    await ui.press({ key: 'usage-refresh' })
+    expect(await has(t ? /没有套餐额度/ : /no plan limits/)).toBe(true)
+
+    // A number that came later wins over the old failure.
+    await clock.advance(5 * MINUTE)
+    await own($, 33)
+    expect(await has(/^33%$/)).toBe(true)
+    expect(await has(t ? /没有套餐额度/ : /no plan limits/)).toBe(false)
+
+    // Set back or ahead by hand: days of 15 second ticks would take too long.
+    const show = async (weeks: History['weeks']) => {
+      const now = NOW + 6 * MINUTE
+      put('usage:lease', { ...NO_LEASE, read: now })
+      put('usage:weeks', { v: 1, names: {}, weeks })
+      await clock.advance(15_000)
+    }
+    const at = NOW - 3 * HOUR
+    const now = { reset: RESET, from: at, w: { all: { p: 91, at } } }
+    const moved = { reset: RESET - 24 * HOUR, from: at - WEEK, w: { all: { p: 8, at: at - HOUR } } }
+    await show([now, moved])
+    expect(await has(/^91%$/)).toBe(true)
+    expect(await has(t ? /和另一周重叠/ : /overlaps another week/)).toBe(true)
+    expect((await ui.find({ type: 'Text', text: t ? /读的$/ : /^read / }))?.props.color).toBe('warning')
+    await show([{ ...now, reset: NOW + 5 * MINUTE }])
+    expect(await has(t ? /新的一周，还没读到/ : /New week, not read yet/)).toBe(true)
+    await ui.unmount()
+  })

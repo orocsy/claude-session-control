@@ -53,7 +53,7 @@ import {
 import { forgetWeek, readUsage } from './meter'
 import { typeOf } from './roles'
 import { MINUTE } from './usage'
-import { usagePage, weekName } from './usagepage'
+import { dayAndTime, usagePage, weekName } from './usagepage'
 import {
   NO_STATS,
   getChats,
@@ -945,13 +945,18 @@ async function sheetScreen(
     case 'forget': {
       const week = weekName(lang, sheet.reset)
 
-      return page(say(lang, 'uForgetTitle', week), words('uForget1'), null, [
-        close,
-        go('uForgetGo', async () => {
-          await forgetWeek($, sheet.reset)
-          await setView($, { sheet: null, toast: say(lang, 'uForgot', week) })
-        }),
-      ])
+      return page(
+        say(lang, 'uForgetTitle', week),
+        [say(lang, 'uForgetEnd', dayAndTime(lang, sheet.reset)), say(lang, 'uForget1')],
+        null,
+        [
+          close,
+          go('uForgetGo', async () => {
+            await forgetWeek($, sheet.reset)
+            await setView($, { sheet: null, toast: say(lang, 'uForgot', week) })
+          }),
+        ],
+      )
     }
     case 'mainModel':
       return page(say(lang, 'mainModelTitle'), words('mainModel1', 'mainModel2', 'mainOnly'), null, [
@@ -1085,7 +1090,7 @@ export async function drawPane($: EngineInterface, e: PaneInput): Promise<Render
         : view.tab === 'now'
           ? await nowScreen($, draw, row)
           : view.tab === 'usage'
-            ? await usagePage($, { kit, lang, isFull, surface: e.surface })
+            ? await usagePage($, { kit, lang, isFull, surface: e.surface, width: e.props.bodyColumns })
             : await planScreen($, draw)}
       {view.sheet === null && view.tab === 'plan' && count > 0 && (
         <Box flexDirection="row" justifyContent="space-between" gap={1} flexWrap="wrap">

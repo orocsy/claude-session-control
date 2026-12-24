@@ -63,6 +63,7 @@ Fable     ████████░░░░░░░░░░░░  41%
 
 - Id: the text after the last "·" of the label (the whole label if there is none), in lower case. It is `all` only when it holds the word "all", 所有 or 全部. `all` is shown in the panel's own words; any other window under its own text.
 - A window is taken when its label says it is weekly ("week", 周), when its reset is more than 6 hours ahead, or when the week it would join already holds its id. So a 5-hour window is never stored. Source B names its kind, so its weekly number is always taken. A window without a reset time is skipped.
+- When some windows of a reading are named weekly, the others are left out.
 - Two taken windows with the same id in one reading: neither is saved. A model window that is new has "—" in earlier weeks; one that is gone has "—" from then on.
 
 **Reading.** Two sources, one shape.
@@ -76,7 +77,7 @@ Fable     ████████░░░░░░░░░░░░  41%
 
 ## What is stored
 
-In the plugin's own store, on this computer: `usage:lease` and one entry `usage:weeks`, saved by compare-and-set and made again on top of another chat's save. Times are milliseconds. About 120 bytes a week; nothing is ever trimmed.
+In the plugin's own store, on this computer: `usage:lease` and one entry `usage:weeks`, saved by compare-and-set and made again on top of another chat's save. Times are milliseconds. About 120 bytes a week; nothing is ever trimmed. A stored value this version cannot read is never written over: the try counts as failed. Fields and weeks it does not know are kept as they are. Times ahead of the clock count for nothing.
 
 ```json
 { "v": 1,
@@ -94,7 +95,7 @@ In the plugin's own store, on this computer: `usage:lease` and one entry `usage:
 | State | When | English | 中文 |
 |---|---|---|---|
 | Empty | no week stored | No reading yet. It comes within a minute. | 还没有读到，一分钟内会有。 |
-| No past week | only this week stored | History starts today. Claude keeps no past weeks. | 从今天开始记。Claude 不保留过去几周的数据。 |
+| No past week | only this week stored | Each week is listed here once it has ended. Claude itself keeps no past weeks. | 每周结束后会列在这里。Claude 自己不保留过去几周的数据。 |
 | New week | newest week's reset has passed | New week, not read yet. | 新的一周，还没读到。 |
 | Stale | this week's reading is over 2 h old | the "read" time in the warning colour | “读的”时间变成警告色 |
 | Failed | the last try failed | Could not read at 14:05. Showing 13:02. | 14:05 没读到，显示的是 13:02 的。 |

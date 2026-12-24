@@ -71,37 +71,50 @@ export const readOwn = (
     return [{ id: 'all', label: '', p: Math.round(one.percentUsed), reset, isWeekly: true }]
   })
 
+const weekOf = (one: unknown): Week | null => {
+  if (!isObject(one) || num(one.reset) === 0 || !isObject(one.w)) return null
+  const isRead = Object.values(one.w).every(
+    value => isObject(value) && typeof value.p === 'number' && num(value.at) > 0,
+  )
+
+  // Fields a later version added stay in it.
+  return isRead && Object.keys(one.w).length > 0 ? ({ ...one, from: num(one.from) } as unknown as Week) : null
+}
+
+/** Whether this version may write over what is stored: nothing yet, or its own kind. */
+export const isOurs = (raw: unknown): boolean =>
+  raw === undefined || (isObject(raw) && raw.v === 1 && Array.isArray(raw.weeks))
+
 /** The stored history, without whatever in it does not read. */
 export const cleanHistory = (raw: unknown): History => {
-  if (!isObject(raw) || !Array.isArray(raw.weeks)) return NO_HISTORY
+  if (raw === undefined || !isOurs(raw) || !isObject(raw) || !Array.isArray(raw.weeks)) return NO_HISTORY
   const names = isObject(raw.names) ? raw.names : {}
-  const weeks = raw.weeks.flatMap((one: unknown): Week[] => {
-    if (!isObject(one) || num(one.reset) === 0 || !isObject(one.w)) return []
-    const w = Object.entries(one.w).flatMap(([id, value]) =>
-      isObject(value) && typeof value.p === 'number' && num(value.at) > 0
-        ? [[id, { p: value.p, at: num(value.at) }] as const]
-        : [],
-    )
-
-    return w.length === 0 ? [] : [{ reset: num(one.reset), from: num(one.from), w: Object.fromEntries(w) }]
-  })
 
   return {
     v: 1,
     names: Object.fromEntries(
       Object.entries(names).filter((one): one is [string, string] => typeof one[1] === 'string'),
     ),
-    weeks,
+    weeks: raw.weeks.map(weekOf).filter((one): one is Week => one !== null),
   }
 }
 
-export const cleanLease = (raw: unknown): Lease =>
+/** What to store: the new history, with everything beside it that this version cannot read. */
+export const toStore = (raw: unknown, next: History): object =>
+  isObject(raw) && Array.isArray(raw.weeks)
+    ? { ...raw, ...next, weeks: [...next.weeks, ...raw.weeks.filter((one: unknown) => weekOf(one) === null)] }
+    : next
+
+// A time ahead of now was written while the clock was wrong: it counts for nothing.
+const past = (at: number, now: number): number => (at > now + MINUTE ? 0 : at)
+
+export const cleanLease = (raw: unknown, now: number): Lease =>
   isObject(raw)
     ? {
         by: typeof raw.by === 'string' ? raw.by : '',
-        until: num(raw.until),
-        read: num(raw.read),
-        failed: num(raw.failed),
+        until: num(raw.until) > now + 3 * MINUTE ? 0 : num(raw.until),
+        read: past(num(raw.read), now),
+        failed: past(num(raw.failed), now),
         why: raw.why === 'none' ? 'none' : '',
       }
     : NO_LEASE
@@ -113,9 +126,12 @@ const weekFor = (weeks: readonly Week[], reset: number): Week | undefined =>
 
 /** Lays a reading over the history. The same history comes back when nothing in it counts. */
 export const withReading = (history: History, windows: readonly Window[], at: number): History => {
+  // Where some are named weekly, the others (five hours) are not.
+  const hasWeekly = windows.some(one => one.isWeekly)
   const taken = windows.filter(
     one =>
       one.reset - at >= MINUTE &&
+      (one.isWeekly || !hasWeekly) &&
       (one.isWeekly ||
         one.reset - at > 6 * HOUR ||
         weekFor(history.weeks, one.reset)?.w[one.id] !== undefined),
@@ -124,19 +140,22 @@ export const withReading = (history: History, windows: readonly Window[], at: nu
   if (once.length === 0) return history
   const names = { ...history.names }
   let weeks = [...history.weeks]
+  let isChanged = false
   for (const { id, label, p, reset } of once) {
     if (label !== '') names[id] = label
     const old = weekFor(weeks, reset)
     if (old === undefined) {
+      isChanged = true
       weeks = [...weeks, { reset, from: at, w: { [id]: { p, at } } }]
       continue
     }
     // A slower chat's save does not put an older number over a newer one.
-    if ((old.w[id]?.at ?? 0) > at) continue
+    if (past(old.w[id]?.at ?? 0, at) > at) continue
+    isChanged = true
     weeks = weeks.map(one => (one === old ? { ...one, w: { ...one.w, [id]: { p, at } } } : one))
   }
 
-  return { v: 1, names, weeks }
+  return isChanged ? { v: 1, names, weeks } : history
 }
 
 export const lastRead = (week: Week): number => Math.max(...Object.values(week.w).map(one => one.at))
@@ -145,7 +164,12 @@ export const lastRead = (week: Week): number => Math.max(...Object.values(week.w
 export const readAt = (week: Week): number => week.w.all?.at ?? lastRead(week)
 
 export const newest = (history: History): Week | undefined =>
-  [...history.weeks].sort((a, b) => lastRead(b) - lastRead(a) || b.reset - a.reset)[0]
+  [...history.weeks].sort(
+    (a, b) =>
+      lastRead(b) - lastRead(a) ||
+      Number(b.w.all !== undefined) - Number(a.w.all !== undefined) ||
+      b.reset - a.reset,
+  )[0]
 
 export const split = (history: History, now: number): { current: Week | null; past: Week[] } => {
   const last = newest(history)
@@ -192,7 +216,7 @@ export const isWaiting = (history: History, lease: Lease, now: number): boolean 
 
 /** Whether Claude Code's own number should be saved: hourly, and once as the week ends. */
 export const isOwnDue = (history: History, now: number): boolean => {
-  const at = Math.max(0, ...history.weeks.map(one => one.w.all?.at ?? 0))
+  const at = Math.max(0, ...history.weeks.map(one => past(one.w.all?.at ?? 0, now)))
   const reset = newest(history)?.reset ?? 0
 
   return now - at >= HOUR || (isLastCall(reset, now) && at < reset - 10 * MINUTE)

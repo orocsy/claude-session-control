@@ -6,12 +6,12 @@ import type { Week } from '../types'
 import { attempt, openPane, openSheet } from './act'
 import { readUsage } from './meter'
 import { getUsage, setView } from './state'
-import { HOUR, MINUTE, WEEK, isOlder, isOverlapped, models, newest, readAt, split } from './usage'
+import { HOUR, MINUTE, WEEK, isOlder, isOverlapped, lastRead, models, newest, readAt, split } from './usage'
 import type { Lang, Word } from './words'
 import { say } from './words'
 
 type Kit = ReturnType<EngineInterface['ui']['resolve']>
-type Page = { kit: Kit; lang: Lang; isFull: boolean; surface: string }
+type Page = { kit: Kit; lang: Lang; isFull: boolean; surface: string; width: number }
 
 const SHOWN = 8
 const DAYS: Record<Lang, readonly string[]> = {
@@ -31,7 +31,7 @@ const day = (lang: Lang, at: number): string => {
     : `${date.getDate()} ${MONTHS[date.getMonth()] ?? ''}`
 }
 
-const dayAndTime = (lang: Lang, at: number): string => {
+export const dayAndTime = (lang: Lang, at: number): string => {
   const date = new Date(at)
 
   return `${DAYS[lang][date.getDay()] ?? ''} ${clock(date)}`
@@ -83,7 +83,7 @@ const bar = ({ kit, surface }: Page, percent: number, width: number): RenderElem
 }
 
 export async function usagePage($: EngineInterface, page: Page): Promise<RenderElement> {
-  const { kit, lang, isFull } = page
+  const { kit, lang, isFull, width } = page
   const { Box, Text, Button } = kit
   const { history, lease, source } = await getUsage($)
   const now = await $.clock.now()
@@ -91,7 +91,7 @@ export async function usagePage($: EngineInterface, page: Page): Promise<RenderE
   const last = newest(history)
   const every = models(history)
   const nameOf = (id: string) => (id === 'all' ? say(lang, 'uAll') : (history.names[id] ?? id))
-  const isFailed = lease.failed > lease.read
+  const isFailed = lease.failed > Math.max(lease.read, last === undefined ? 0 : lastRead(last))
   const isStale = current !== null && now - readAt(current) > 2 * HOUR
 
   const refresh = async (): Promise<void> => {
@@ -108,13 +108,11 @@ export async function usagePage($: EngineInterface, page: Page): Promise<RenderE
   const problem = (): string => {
     if (isFailed && lease.why === 'none') return say(lang, 'uNone')
     const at = moment(lang, lease.failed, now)
-    if (isFailed)
-      return last === undefined
-        ? say(lang, 'uFailedNone', at)
-        : say(lang, 'uFailed', at, moment(lang, readAt(last), now))
-    if (last === undefined) return say(lang, source === 'own' ? 'uEmptyOwn' : 'uEmpty')
+    if (last === undefined)
+      return isFailed ? say(lang, 'uFailedNone', at) : say(lang, source === 'own' ? 'uEmptyOwn' : 'uEmpty')
+    if (current === null) return say(lang, 'uNew')
 
-    return current === null ? say(lang, 'uNew') : ''
+    return isFailed ? say(lang, 'uFailed', at, moment(lang, readAt(current), now)) : ''
   }
 
   const thisWeek = (week: Week): RenderElement => (
@@ -136,7 +134,9 @@ export async function usagePage($: EngineInterface, page: Page): Promise<RenderE
     </Box>
   )
 
-  const columns = isFull ? every : every.slice(0, 1)
+  // A row is 45 wide and 9 more for each model; the button needs 12 beside it.
+  const columns = every.slice(0, isFull ? Math.max(1, Math.floor((width - 45) / 9)) : 1)
+  const isRoomy = width >= 45 + 9 * columns.length + 12
   const rows = isFull ? past : past.slice(0, SHOWN)
   const cell = (text: string, width: number, isDim = false) => (
     <Box width={width} flexShrink={0} justifyContent="flex-end">
@@ -148,6 +148,13 @@ export async function usagePage($: EngineInterface, page: Page): Promise<RenderE
 
     return one === undefined ? '—' : `${one.p}%${isOlder(week, id) ? '*' : ''}`
   }
+  const forget = (week: Week): RenderElement => (
+    <Button
+      key={`forget-${week.reset}`}
+      label={say(lang, 'uForget')}
+      onPress={() => openSheet($, { kind: 'forget', reset: week.reset })}
+    />
+  )
   const row = (week: Week): RenderElement => (
     <Box key={`week-${week.reset}`} flexDirection="column">
       <Box flexDirection="row" gap={1} alignItems="center">
@@ -158,15 +165,10 @@ export async function usagePage($: EngineInterface, page: Page): Promise<RenderE
         {cell(value(week, 'all'), 10)}
         {columns.map(id => cell(value(week, id), 8))}
         {cell(dayAndTime(lang, readAt(week)), 10, true)}
-        {isFull && (
-          <Button
-            key={`forget-${week.reset}`}
-            label={say(lang, 'uForget')}
-            onPress={() => openSheet($, { kind: 'forget', reset: week.reset })}
-          />
-        )}
+        {isFull && isRoomy && forget(week)}
       </Box>
       {isOverlapped(history, week) && <Text dimColor>{say(lang, 'uOverlap')}</Text>}
+      {isFull && !isRoomy && <Box flexDirection="row">{forget(week)}</Box>}
     </Box>
   )
   const older = [...(current === null ? [] : [current]), ...rows].flatMap(week =>

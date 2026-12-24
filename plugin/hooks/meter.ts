@@ -12,9 +12,11 @@ import {
   cleanLease,
   isDue,
   isOwnDue,
+  isOurs,
   isWaiting,
   readAnswer,
   readOwn,
+  toStore,
   withReading,
 } from './usage'
 
@@ -27,10 +29,12 @@ const TRIES = 8
 async function changeHistory($: EngineInterface, change: (now: History) => History): Promise<boolean> {
   for (let n = 0; n < TRIES; n += 1) {
     const held = await $.store.get(WEEKS, { isVersioned: true })
+    // Better no new number than the old ones gone.
+    if (!isOurs(held.value)) throw new Error('the stored usage history does not read, so it was left alone')
     const old = cleanHistory(held.value)
     const next = change(old)
     if (next === old) return false
-    const { isSet } = await $.store.set(WEEKS, next, { ifVersion: held.version })
+    const { isSet } = await $.store.set(WEEKS, toStore(held.value, next), { ifVersion: held.version })
     if (isSet) return true
   }
   throw new Error('other chats kept changing the usage history')
@@ -39,8 +43,8 @@ async function changeHistory($: EngineInterface, change: (now: History) => Histo
 /** Takes the turn to read, when it is free. Only one chat gets it. */
 async function claim($: EngineInterface, by: string, isWanted: (lease: Lease) => boolean): Promise<boolean> {
   const held = await $.store.get(LEASE, { isVersioned: true })
-  const lease = cleanLease(held.value)
   const now = await $.clock.now()
+  const lease = cleanLease(held.value, now)
   if (lease.until > now || !isWanted(lease)) return false
   const { isSet } = await $.store.set(
     LEASE,
@@ -53,7 +57,7 @@ async function claim($: EngineInterface, by: string, isWanted: (lease: Lease) =>
 
 async function settleLease($: EngineInterface, by: string, change: Partial<Lease>): Promise<void> {
   const held = await $.store.get(LEASE, { isVersioned: true })
-  const lease = cleanLease(held.value)
+  const lease = cleanLease(held.value, await $.clock.now())
   // The claim ran out and another chat took over: its word counts.
   if (lease.by !== by) return
   await $.store.set(LEASE, { ...lease, until: 0, ...change }, { ifVersion: held.version })
@@ -62,10 +66,11 @@ async function settleLease($: EngineInterface, by: string, change: Partial<Lease
 /** Brings what the page draws from in line with the store. */
 export async function refreshUsage($: EngineInterface): Promise<{ history: History; lease: Lease }> {
   const history = cleanHistory(await $.store.get(WEEKS))
-  const lease = cleanLease(await $.store.get(LEASE))
+  const now = await $.clock.now()
+  const lease = cleanLease(await $.store.get(LEASE), now)
   const held = await getUsage($)
   const isShown = (await getView($)).tab === 'usage'
-  const minute = isShown ? Math.floor((await $.clock.now()) / MINUTE) : held.minute
+  const minute = isShown ? Math.floor(now / MINUTE) : held.minute
   const fresh = { ...held, history, lease, minute }
   if (JSON.stringify(fresh) !== JSON.stringify(held)) await setUsage($, () => fresh)
 
@@ -79,9 +84,15 @@ async function hasTool($: EngineInterface): Promise<boolean> {
   return (await $.tool.check({ tool: TOOL, input: {} })).decision !== 'deny'
 }
 
+/** Null when it takes over a minute: an answer that never comes must not end all reading here. */
+async function inTime<T>($: EngineInterface, work: Promise<T>): Promise<T | null> {
+  return Promise.race([work, $.clock.sleep(MINUTE).then(() => null)])
+}
+
 async function askTool($: EngineInterface): Promise<Reading> {
   try {
-    const ran = await $.tool.call({ tool: TOOL })
+    const ran = await inTime($, $.tool.call({ tool: TOOL }))
+    if (ran === null) return { kind: 'failed' }
 
     return ran.deny !== undefined || ran.isError === true ? { kind: 'failed' } : readAnswer(ran.text ?? '')
   } catch {
@@ -117,7 +128,7 @@ export async function readUsage(
     }
     if (!isWanted(lease)) return 'fresh'
     if (age === null && now < noToolUntil) return 'noTool'
-    if (!(await hasTool($))) {
+    if ((await inTime($, hasTool($))) !== true) {
       noToolUntil = now + MINUTE
       await setUsage($, one => (one.source === 'own' ? one : { ...one, source: 'own' }))
 
@@ -129,8 +140,14 @@ export async function readUsage(
     if (!(await claim($, by, isWanted))) return 'busy'
     const reading = await askTool($)
     const at = await $.clock.now()
-    const isSaved =
-      reading.kind === 'windows' && (await changeHistory($, one => withReading(one, reading.windows, at)))
+    let isSaved = false
+    try {
+      isSaved =
+        reading.kind === 'windows' && (await changeHistory($, one => withReading(one, reading.windows, at)))
+    } catch (error) {
+      await settleLease($, by, { failed: at, why: '' })
+      throw error
+    }
     await settleLease(
       $,
       by,
